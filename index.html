@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Meu Free — empresas e freelancers com check-in por QR</title>
+  <style>
+:root{--bg:#f6f7fb;--card:#fff;--text:#17202b;--muted:#667085;--brand:#2563eb;--brand2:#0ea5a4;--danger:#dc2626;--ok:#15803d;--border:#e4e7ec;--radius:16px}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+.topbar{display:flex;justify-content:space-between;align-items:center;padding:14px 24px;background:#fff;border-bottom:1px solid var(--border);position:sticky;top:0;z-index:5}
+.brand{font-size:20px}.logo{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;font-weight:800;font-size:13px;margin-right:8px}
+.container{max-width:1120px;margin:0 auto;padding:28px 18px 48px}.footer{text-align:center;color:var(--muted);padding:24px;font-size:13px}
+.hero{display:grid;grid-template-columns:1.15fr .85fr;gap:24px;align-items:start}@media(max-width:860px){.hero{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px;box-shadow:0 8px 28px rgba(16,24,40,.05)}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.08;margin:8px 0 14px}h2{margin:0 0 14px}h3{margin:0 0 6px}
+.muted{color:var(--muted)}.badge{display:inline-block;padding:3px 10px;border-radius:999px;background:#eef4ff;color:var(--brand);font-size:12px;font-weight:700}
+.badge.ok{background:#ecfdf3;color:var(--ok)}.badge.warn{background:#fffaeb;color:#b54708}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:18px 0}
+.stat b{font-size:26px;display:block}.price{font-size:20px;font-weight:800;color:var(--brand)}
+label{display:block;font-size:13px;font-weight:650;margin:12px 0 6px}
+input,select,textarea{width:100%;padding:11px 12px;border:1px solid var(--border);border-radius:10px;font:inherit;background:#fff}
+textarea{min-height:84px;resize:vertical}
+button,.btn{border:0;border-radius:10px;padding:11px 16px;font:inherit;font-weight:700;cursor:pointer;background:var(--brand);color:#fff}
+button.secondary{background:#eef2f7;color:var(--text)}button.ghost{background:transparent;color:var(--brand)}button:disabled{opacity:.55;cursor:not-allowed}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.spread{justify-content:space-between}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}.tabs button{background:#fff;color:var(--text);border:1px solid var(--border)}.tabs button.active{background:var(--brand);color:#fff;border-color:var(--brand)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg button{background:#eef2f7;color:var(--text)}.seg button.active{background:var(--brand);color:#fff}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:#17202b;color:#fff;padding:12px 18px;border-radius:12px;opacity:0;pointer-events:none;transition:.25s;max-width:92vw;text-align:center;z-index:20}
+#toast.show{opacity:1;transform:translateX(-50%)}
+.qrbox{text-align:center}.qrbox svg{max-width:260px;height:auto;background:#fff;border:1px solid var(--border);border-radius:14px;padding:8px}
+code{word-break:break-all;background:#f2f4f7;padding:2px 6px;border-radius:6px;font-size:12px}
+.msg{border-left:3px solid var(--brand2);padding:8px 12px;margin:10px 0;background:#f9fafb;border-radius:0 10px 10px 0}
+ul.clean{padding-left:18px;line-height:1.7}
+
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">MF</span> Meu<strong>Free</strong></div>
+    <nav id="topNav"></nav>
+  </header>
+  <main id="app" class="container"></main>
+  <footer class="footer">Protótipo funcional para testes · Pagamentos simulados (escrow) · Não use dados reais</footer>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script>
+// DEMO EM ARQUIVO ÚNICO: simula a API no próprio navegador (localStorage),
+// para testar o layout sem servidor. O projeto real usa frontend/ + backend/ separados.
+// Não use dados reais aqui: é só uma simulação local.
+(function () {
+  try { localStorage.setItem("__t", "1"); localStorage.removeItem("__t"); }
+  catch (e) {
+    const mem = {};
+    Object.defineProperty(window, "localStorage", { value: {
+      getItem: (k) => (k in mem ? mem[k] : null),
+      setItem: (k, v) => { mem[k] = String(v); },
+      removeItem: (k) => { delete mem[k]; },
+    }});
+  }
+  const KEY = "meuFreeDemoDbV1";
+  const uid = (p) => p + "_" + Math.random().toString(36).slice(2, 10);
+  const digits = (v) => String(v || "").replace(/\D/g, "");
+  function validCPF(v){const c=digits(v);if(c.length!==11||/^(\d)\1{10}$/.test(c))return false;
+    const chk=(l)=>{let s=0;for(let i=0;i<l;i++)s+=+c[i]*(l+1-i);const r=(s*10)%11;return (r===10?0:r)===+c[l]};return chk(9)&&chk(10)}
+  function validCNPJ(v){const c=digits(v);if(c.length!==14||/^(\d)\1{13}$/.test(c))return false;
+    const chk=(l)=>{let s=0,w=l-7;for(let i=0;i<l;i++){s+=+c[i]*w--;if(w<2)w=9}const r=s%11;return (r<2?0:11-r)===+c[l]};return chk(12)&&chk(13)}
+
+  function seed() {
+    const empresa = { id: "usr_empresa_demo", role: "empresa", name: "Empresa Demo Ltda", email: "empresa@demo.com", password: "Demo@12345", document: "11222333000181", documentType: "CNPJ" };
+    const freelancer = { id: "usr_freelancer_demo", role: "freelancer", name: "Freelancer Demo", email: "freelancer@demo.com", password: "Demo@12345", document: "52998224725", documentType: "CPF" };
+    return {
+      users: [empresa, freelancer],
+      jobs: [
+        { id: uid("job"), companyId: empresa.id, title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada.", status: "aberta" },
+        { id: uid("job"), companyId: empresa.id, title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, description: "Landing page responsiva com identidade visual existente.", status: "aberta" },
+        { id: uid("job"), companyId: empresa.id, title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, description: "Inspeção de quadro elétrico e relatório fotográfico.", status: "aberta" },
+      ],
+      applications: [], contracts: [], payments: [], messages: [], nonces: {},
+    };
+  }
+  let db;
+  try { db = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { db = seed(); }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
+  save();
+
+  const pub = (u) => u && ({ id: u.id, role: u.role, name: u.name, email: u.email, documentType: u.documentType, documentMasked: "***" + u.document.slice(-4) });
+  const userById = (id) => db.users.find((u) => u.id === id);
+  const jobView = (j) => ({ ...j, companyName: userById(j.companyId)?.name || "Empresa" });
+  const contractView = (c) => ({ ...c, jobTitle: db.jobs.find((j) => j.id === c.jobId)?.title,
+    companyName: userById(c.companyId)?.name, freelancerName: userById(c.freelancerId)?.name,
+    payment: db.payments.find((p) => p.contractId === c.id) || null });
+  const reply = (status, data) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(data) });
+  const err = (status, error) => reply(status, { error });
+
+  const realFetch = window.fetch.bind(window);
+  window.fetch = function (url, options = {}) {
+    const u = String(url);
+    if (!u.includes("/api/")) return realFetch(url, options);
+    const path = u.split("/api/")[1].split("?")[0];
+    const query = new URLSearchParams(u.split("?")[1] || "");
+    const method = options.method || "GET";
+    const body = options.body ? JSON.parse(options.body) : {};
+    const auth = (options.headers?.Authorization || "").replace("Bearer ", "");
+    const me = userById(auth);
+
+    if (path === "auth/register" && method === "POST") {
+      const { role, name, email, password, document } = body;
+      if (!name || name.trim().length < 3) return err(400, "Informe o nome completo ou razão social.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email || "")) return err(400, "E-mail inválido.");
+      if (!(password?.length >= 10 && /[a-z]/.test(password) && /[A-Z]/.test(password) && /\d/.test(password)))
+        return err(400, "Senha: mínimo 10 caracteres, com maiúscula, minúscula e número.");
+      let type = null;
+      if (role === "empresa") { if (!validCNPJ(document)) return err(400, "Empresa deve informar um CNPJ válido."); type = "CNPJ"; }
+      else if (validCPF(document)) type = "CPF";
+      else if (validCNPJ(document)) type = "CNPJ";
+      else return err(400, "Freelancer deve informar um CPF ou CNPJ válido.");
+      if (db.users.some((x) => x.email === email.trim().toLowerCase())) return err(409, "E-mail já cadastrado.");
+      if (db.users.some((x) => x.document === digits(document))) return err(409, "Documento já cadastrado.");
+      const user = { id: uid("usr"), role, name: name.trim(), email: email.trim().toLowerCase(), password, document: digits(document), documentType: type };
+      db.users.push(user); save();
+      return reply(201, { token: user.id, user: pub(user) });
+    }
+    if (path === "auth/login" && method === "POST") {
+      const user = db.users.find((x) => x.email === String(body.email || "").trim().toLowerCase());
+      if (!user || user.password !== body.password) return err(401, "E-mail ou senha inválidos.");
+      return reply(200, { token: user.id, user: pub(user) });
+    }
+    if (path === "jobs" && method === "GET") {
+      const q = (query.get("q") || "").toLowerCase();
+      return reply(200, { jobs: db.jobs.filter((j) => j.status === "aberta")
+        .filter((j) => !q || `${j.title} ${j.category} ${j.location}`.toLowerCase().includes(q)).map(jobView) });
+    }
+    if (!me) return err(401, "Faça login para continuar.");
+    if (path === "me") return reply(200, { user: pub(me) });
+    if (path === "dashboard") {
+      const mine = (c) => c.companyId === me.id || c.freelancerId === me.id;
+      return reply(200, { role: me.role,
+        openJobs: db.jobs.filter((j) => j.status === "aberta" && (me.role === "freelancer" || j.companyId === me.id)).length,
+        applications: db.applications.filter((a) => me.role === "empresa" ? a.companyId === me.id : a.freelancerId === me.id).length,
+        activeContracts: db.contracts.filter((c) => mine(c) && c.status !== "concluido").length,
+        paymentsHeldCents: db.payments.filter((p) => mine(p) && p.status.startsWith("retido")).reduce((s, p) => s + p.amountCents, 0),
+        messages: db.messages.filter((m) => m.toId === me.id).length });
+    }
+    if (path === "jobs" && method === "POST") {
+      if (me.role !== "empresa") return err(403, "Somente empresas publicam vagas.");
+      if (!body.title || !body.category || !body.location || !body.description) return err(400, "Preencha título, categoria, local e descrição.");
+      if (!Number.isInteger(body.budgetCents) || body.budgetCents <= 0) return err(400, "Informe um valor válido.");
+      const job = { id: uid("job"), companyId: me.id, status: "aberta", ...body };
+      db.jobs.push(job); save();
+      return reply(201, { job: jobView(job) });
+    }
+    let m;
+    if ((m = path.match(/^jobs\/([^/]+)\/apply$/)) && method === "POST") {
+      if (me.role !== "freelancer") return err(403, "Somente freelancers se candidatam.");
+      const job = db.jobs.find((j) => j.id === m[1]);
+      if (!job || job.status !== "aberta") return err(404, "Vaga não disponível.");
+      if (db.applications.some((a) => a.jobId === job.id && a.freelancerId === me.id)) return err(409, "Você já se candidatou a esta vaga.");
+      const app = { id: uid("app"), jobId: job.id, companyId: job.companyId, freelancerId: me.id, message: body.message || "", status: "pendente" };
+      db.applications.push(app); save();
+      return reply(201, { application: app });
+    }
+    if (path === "applications") return reply(200, { applications: db.applications
+      .filter((a) => me.role === "empresa" ? a.companyId === me.id : a.freelancerId === me.id)
+      .map((a) => ({ ...a, jobTitle: db.jobs.find((j) => j.id === a.jobId)?.title, freelancerName: userById(a.freelancerId)?.name, companyName: userById(a.companyId)?.name })) });
+    if ((m = path.match(/^applications\/([^/]+)\/accept$/)) && method === "POST") {
+      const app = db.applications.find((a) => a.id === m[1]);
+      if (!app || app.companyId !== me.id) return err(404, "Candidatura não encontrada.");
+      if (app.status !== "pendente") return err(409, "Candidatura já processada.");
+      const job = db.jobs.find((j) => j.id === app.jobId);
+      app.status = "aceita"; job.status = "preenchida";
+      const contract = { id: uid("ctr"), jobId: job.id, companyId: me.id, freelancerId: app.freelancerId, status: "aguardando_checkin", checkinAt: null };
+      db.contracts.push(contract);
+      db.payments.push({ id: uid("pay"), contractId: contract.id, companyId: me.id, freelancerId: app.freelancerId, amountCents: job.budgetCents, status: "retido_escrow_simulado", releasedAt: null });
+      save();
+      return reply(201, { contract: contractView(contract) });
+    }
+    if (path === "contracts") return reply(200, { contracts: db.contracts.filter((c) => c.companyId === me.id || c.freelancerId === me.id).map(contractView) });
+    if ((m = path.match(/^contracts\/([^/]+)\/checkin-token$/)) && method === "POST") {
+      const contract = db.contracts.find((c) => c.id === m[1]);
+      if (!contract || contract.companyId !== me.id) return err(404, "Contrato não encontrado.");
+      if (contract.status !== "aguardando_checkin") return err(409, "Check-in não está pendente.");
+      const nonce = uid("nonce") + uid("");
+      db.nonces[nonce] = { contractId: contract.id, freelancerId: contract.freelancerId, usedAt: null, exp: Date.now() + 5 * 60 * 1000 };
+      save();
+      const token = btoa(JSON.stringify({ nonce, contractId: contract.id }));
+      return reply(200, { token, expiresInSeconds: 300,
+        qrSvg: `<div style="border:2px dashed #2563eb;border-radius:14px;padding:18px;margin:10px auto;max-width:280px"><strong>QR code de check-in</strong><br/><span style="color:#667085;font-size:13px">Nesta demo em arquivo único, copie o código abaixo e cole na área do freelancer. No projeto completo, aqui aparece o QR gráfico para escanear com a câmera.</span></div>` });
+    }
+    if (path === "checkin" && method === "POST") {
+      if (me.role !== "freelancer") return err(403, "Somente o freelancer contratado faz check-in.");
+      let payload; try { payload = JSON.parse(atob(String(body.token || "").trim())); } catch (e) { return err(400, "Código inválido ou expirado. Peça um novo à empresa."); }
+      const rec = db.nonces[payload.nonce];
+      if (!rec || rec.exp < Date.now()) return err(400, "Código inválido ou expirado. Peça um novo à empresa.");
+      if (rec.freelancerId !== me.id) return err(403, "Este código foi emitido para outro freelancer.");
+      if (rec.usedAt) return err(409, "Este código já foi utilizado.");
+      const contract = db.contracts.find((c) => c.id === rec.contractId);
+      if (!contract || contract.status !== "aguardando_checkin") return err(409, "Contrato não está aguardando check-in.");
+      rec.usedAt = new Date().toISOString();
+      contract.status = "em_execucao"; contract.checkinAt = rec.usedAt; save();
+      return reply(200, { contract: contractView(contract), message: "Check-in confirmado. Serviço iniciado." });
+    }
+    if ((m = path.match(/^contracts\/([^/]+)\/complete$/)) && method === "POST") {
+      const contract = db.contracts.find((c) => c.id === m[1]);
+      if (!contract || contract.companyId !== me.id) return err(404, "Contrato não encontrado.");
+      if (contract.status !== "em_execucao") return err(409, "Serviço precisa estar em execução (check-in feito).");
+      contract.status = "concluido";
+      const payment = db.payments.find((p) => p.contractId === contract.id);
+      if (payment) { payment.status = "liberado_simulado"; payment.releasedAt = new Date().toISOString(); }
+      save();
+      return reply(200, { contract: contractView(contract) });
+    }
+    if (path === "payments") return reply(200, { payments: db.payments
+      .filter((p) => p.companyId === me.id || p.freelancerId === me.id)
+      .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === db.contracts.find((c) => c.id === p.contractId)?.jobId)?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name })) });
+    if (path === "messages" && method === "GET") return reply(200, { messages: db.messages
+      .filter((x) => x.fromId === me.id || x.toId === me.id)
+      .map((x) => ({ ...x, fromName: userById(x.fromId)?.name, toName: userById(x.toId)?.name })) });
+    if (path === "messages" && method === "POST") {
+      const to = userById(body.toUserId);
+      if (!to || to.id === me.id || to.role === me.role) return err(400, "Destinatário inválido.");
+      const text = String(body.body || "").trim();
+      if (!text) return err(400, "Mensagem vazia.");
+      const msg = { id: uid("msg"), fromId: me.id, toId: to.id, body: text, createdAt: new Date().toISOString() };
+      db.messages.push(msg); save();
+      return reply(201, { message: msg });
+    }
+    return err(404, "Rota não encontrada.");
+  };
+})();
+
+</script>
+<script>
+// Frontend (SPA sem framework para o MVP) — consome a API separada em /backend.
+// Em produção: migrar para React/Next ou Vue/Nuxt mantendo o mesmo contrato de API,
+// token em cookie httpOnly+Secure+SameSite (em vez de localStorage) e CSP restritiva.
+const API = localStorage.getItem("apiBase") || "http://localhost:3333";
+const app = document.getElementById("app");
+const topNav = document.getElementById("topNav");
+let session = JSON.parse(localStorage.getItem("session") || "null");
+let tab = "inicio";
+let authMode = "login";
+let authRole = "freelancer";
+
+const money = (cents) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function toast(text) {
+  const el = document.getElementById("toast");
+  el.textContent = text; el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 3400);
+}
+async function api(path, options = {}) {
+  const res = await fetch(`${API}${path}`, {
+    ...options,
+    headers: { "Content-Type": "application/json", ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Erro ${res.status}. A API está rodando em ${API}?`);
+  return data;
+}
+const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
+
+function renderNav() {
+  topNav.innerHTML = session
+    ? `<span class="muted">${esc(session.user.name)} · ${session.user.role === "empresa" ? "Empresa" : "Freelancer"}</span>
+       <button class="ghost" id="logoutBtn">Sair</button>`
+    : `<span class="muted">Protótipo para testes</span>`;
+  document.getElementById("logoutBtn")?.addEventListener("click", () => {
+    session = null; localStorage.removeItem("session"); tab = "inicio"; render();
+  });
+}
+
+/* ---------------- Landing + login/cadastro ---------------- */
+function viewAuth() {
+  app.innerHTML = `
+  <section class="hero">
+    <div>
+      <span class="badge">Pagamento retido até a entrega · Check-in por QR</span>
+      <h1>Contrate freelancers com segurança, do anúncio ao pagamento.</h1>
+      <p class="muted">A empresa publica a vaga, conversa com candidatos e o valor fica retido (escrow simulado).
+      Na chegada, o freelancer escaneia um <strong>QR code de uso único, válido por 5 minutos</strong>,
+      vinculado ao contrato dele — isso reduz fraude de presença e de identidade.</p>
+      <div class="card">
+        <h3>Ideias de segurança já aplicadas neste protótipo</h3>
+        <ul class="clean muted">
+          <li>Empresa só com CNPJ; freelancer com CPF ou CNPJ (dígitos verificadores validados).</li>
+          <li>Senhas com hash scrypt + salt; token assinado com expiração; rate-limit no login.</li>
+          <li>QR assinado, de uso único (anti-replay) e vinculado ao freelancer contratado.</li>
+          <li>Documento mascarado para outros usuários; trilha de auditoria das ações críticas.</li>
+          <li>Produção: KYC, 2FA, Pix via PSP licenciado, geolocalização opcional no check-in e LGPD.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="card">
+      <div class="seg" role="tablist">
+        <button data-mode="login" class="${authMode === "login" ? "active" : ""}">Entrar</button>
+        <button data-mode="register" class="${authMode === "register" ? "active" : ""}">Criar conta</button>
+      </div>
+      ${authMode === "register" ? `
+        <label>Tipo de conta</label>
+        <div class="seg">
+          <button data-role="empresa" class="${authRole === "empresa" ? "active" : ""}">Empresa (CNPJ)</button>
+          <button data-role="freelancer" class="${authRole === "freelancer" ? "active" : ""}">Freelancer (CPF/CNPJ)</button>
+        </div>
+        <label>Nome completo ou razão social</label><input id="fName" autocomplete="name" />
+        <label>${authRole === "empresa" ? "CNPJ" : "CPF ou CNPJ"}</label>
+        <input id="fDoc" inputmode="numeric" placeholder="${authRole === "empresa" ? "00.000.000/0001-00" : "000.000.000-00 ou CNPJ"}" />` : ""}
+      <label>E-mail</label><input id="fEmail" type="email" autocomplete="email" />
+      <label>Senha</label><input id="fPassword" type="password" autocomplete="${authMode === "login" ? "current-password" : "new-password"}" />
+      ${authMode === "register" ? `<p class="muted" style="font-size:13px">Mínimo 10 caracteres, com maiúscula, minúscula e número.</p>` : ""}
+      <div class="row" style="margin-top:16px">
+        <button id="authBtn" style="flex:1">${authMode === "login" ? "Entrar" : "Cadastrar e entrar"}</button>
+      </div>
+      <hr style="border:0;border-top:1px solid var(--border);margin:20px 0" />
+      <p class="muted" style="font-size:13px;margin:0 0 10px">Contas de demonstração (senha <code>Demo@12345</code>):</p>
+      <div class="row">
+        <button class="secondary" data-demo="empresa@demo.com">Entrar como empresa</button>
+        <button class="secondary" data-demo="freelancer@demo.com">Entrar como freelancer</button>
+      </div>
+    </div>
+  </section>`;
+  app.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { authMode = b.dataset.mode; render(); });
+  app.querySelectorAll("[data-role]").forEach((b) => b.onclick = () => { authRole = b.dataset.role; render(); });
+  app.querySelectorAll("[data-demo]").forEach((b) => b.onclick = async () => {
+    try { session = await post("/api/auth/login", { email: b.dataset.demo, password: "Demo@12345" }); saveSession(); }
+    catch (e) { toast(e.message); }
+  });
+  document.getElementById("authBtn").onclick = async () => {
+    try {
+      const email = document.getElementById("fEmail").value;
+      const password = document.getElementById("fPassword").value;
+      session = authMode === "login"
+        ? await post("/api/auth/login", { email, password })
+        : await post("/api/auth/register", { role: authRole, name: document.getElementById("fName").value, document: document.getElementById("fDoc").value, email, password });
+      saveSession();
+    } catch (e) { toast(e.message); }
+  };
+}
+function saveSession() { localStorage.setItem("session", JSON.stringify(session)); tab = "inicio"; render(); toast(`Bem-vindo(a), ${session.user.name}!`); }
+
+/* ---------------- Dashboards ---------------- */
+const TABS = {
+  empresa: [["inicio", "Visão geral"], ["vagas", "Minhas vagas"], ["publicar", "Publicar vaga"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos e QR"], ["pagamentos", "Pagamentos"], ["mensagens", "Mensagens"]],
+  freelancer: [["inicio", "Visão geral"], ["vagas", "Vagas disponíveis"], ["candidaturas", "Minhas candidaturas"], ["contratos", "Contratos e check-in"], ["pagamentos", "Recebimentos"], ["mensagens", "Mensagens"]],
+};
+async function viewDashboard() {
+  const role = session.user.role;
+  app.innerHTML = `<h1 style="font-size:30px">${role === "empresa" ? "Dashboard da empresa" : "Área do freelancer"}</h1>
+    <p class="muted">${esc(session.user.name)} · documento ${esc(session.user.documentMasked || "")}</p>
+    <div class="tabs">${TABS[role].map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}">${label}</button>`).join("")}</div>
+    <section id="panel"><p class="muted">Carregando…</p></section>`;
+  app.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; render(); });
+  const panel = document.getElementById("panel");
+  try {
+    if (tab === "inicio") return panelInicio(panel, role);
+    if (tab === "vagas") return panelVagas(panel, role);
+    if (tab === "publicar") return panelPublicar(panel);
+    if (tab === "candidaturas") return panelCandidaturas(panel, role);
+    if (tab === "contratos") return panelContratos(panel, role);
+    if (tab === "pagamentos") return panelPagamentos(panel, role);
+    if (tab === "mensagens") return panelMensagens(panel);
+  } catch (e) { panel.innerHTML = `<div class="card">${esc(e.message)}</div>`; }
+}
+
+async function panelInicio(panel, role) {
+  const d = await api("/api/dashboard");
+  panel.innerHTML = `<div class="stats">
+    <div class="card stat"><span class="muted">${role === "empresa" ? "Vagas abertas" : "Vagas disponíveis"}</span><b>${d.openJobs}</b></div>
+    <div class="card stat"><span class="muted">Candidaturas</span><b>${d.applications}</b></div>
+    <div class="card stat"><span class="muted">Contratos ativos</span><b>${d.activeContracts}</b></div>
+    <div class="card stat"><span class="muted">Retido em escrow (simulado)</span><b>${money(d.paymentsHeldCents)}</b></div>
+    <div class="card stat"><span class="muted">Mensagens recebidas</span><b>${d.messages}</b></div></div>
+    <div class="card"><h3>Como funciona</h3><ol class="muted" style="line-height:1.8">
+      <li>Empresa publica a vaga e o freelancer se candidata.</li>
+      <li>Ao aceitar, o valor fica <strong>retido</strong> (escrow) — ninguém recebe antes da entrega.</li>
+      <li>Na chegada, a empresa mostra o <strong>QR de check-in</strong> e o freelancer escaneia para iniciar.</li>
+      <li>Ao concluir, a empresa confirma e o pagamento é liberado.</li></ol></div>`;
+}
+
+async function panelVagas(panel, role) {
+  const { jobs } = await api("/api/jobs");
+  const visible = role === "empresa" ? jobs.filter((j) => j.companyId === session.user.id) : jobs;
+  panel.innerHTML = `
+    ${role === "freelancer" ? `<div class="row" style="margin-bottom:14px"><input id="search" placeholder="Buscar por título, categoria ou cidade…" style="flex:1" /></div>` : ""}
+    <div class="grid" id="jobGrid">${visible.map((j) => jobCard(j, role)).join("") || `<div class="card muted">Nenhuma vaga por aqui ainda.</div>`}</div>`;
+  bindJobButtons(panel);
+  document.getElementById("search")?.addEventListener("input", async (e) => {
+    const { jobs: found } = await api(`/api/jobs?q=${encodeURIComponent(e.target.value)}`);
+    document.getElementById("jobGrid").innerHTML = found.map((j) => jobCard(j, role)).join("") || `<div class="card muted">Nada encontrado.</div>`;
+    bindJobButtons(panel);
+  });
+}
+const jobCard = (j, role) => `<article class="card">
+  <span class="badge">${esc(j.category)}</span> <span class="badge ok">${esc(j.status)}</span>
+  <h3 style="margin-top:10px">${esc(j.title)}</h3>
+  <p class="muted">${esc(j.companyName)} · ${esc(j.location)}</p>
+  <p>${esc(j.description)}</p>
+  <div class="row spread"><span class="price">${money(j.budgetCents)}</span>
+  ${role === "freelancer" ? `<span class="row"><button data-apply="${j.id}">Candidatar-se</button>
+    <button class="secondary" data-msg="${j.companyId}" data-name="${esc(j.companyName)}">Mensagem</button></span>` : ""}</div></article>`;
+function bindJobButtons(panel) {
+  panel.querySelectorAll("[data-apply]").forEach((b) => b.onclick = async () => {
+    try { await post(`/api/jobs/${b.dataset.apply}/apply`, { message: "Olá! Tenho interesse e disponibilidade para este serviço." }); toast("Candidatura enviada!"); }
+    catch (e) { toast(e.message); }
+  });
+  panel.querySelectorAll("[data-msg]").forEach((b) => b.onclick = () => {
+    localStorage.setItem("msgTo", JSON.stringify({ id: b.dataset.msg, name: b.dataset.name }));
+    tab = "mensagens"; render();
+  });
+}
+
+function panelPublicar(panel) {
+  panel.innerHTML = `<div class="card" style="max-width:640px"><h2>Anunciar vaga</h2>
+    <label>Título</label><input id="jTitle" placeholder="Ex.: Instalação de ar-condicionado" />
+    <label>Categoria</label><input id="jCategory" placeholder="Ex.: Manutenção" />
+    <label>Local</label><input id="jLocation" placeholder="Ex.: São Paulo/SP — presencial" />
+    <label>Valor do serviço (R$)</label><input id="jBudget" type="number" min="1" step="0.01" placeholder="500,00" />
+    <label>Descrição</label><textarea id="jDesc" placeholder="Escopo, prazo e requisitos. Lembrete: check-in por QR na chegada."></textarea>
+    <button id="publishBtn" style="margin-top:16px">Publicar vaga</button></div>`;
+  document.getElementById("publishBtn").onclick = async () => {
+    try {
+      await post("/api/jobs", {
+        title: jTitle.value, category: jCategory.value, location: jLocation.value,
+        description: jDesc.value, budgetCents: Math.round(Number(jBudget.value) * 100),
+      });
+      toast("Vaga publicada!"); tab = "vagas"; render();
+    } catch (e) { toast(e.message); }
+  };
+}
+
+async function panelCandidaturas(panel, role) {
+  const { applications } = await api("/api/applications");
+  panel.innerHTML = `<div class="grid">${applications.map((a) => `<article class="card">
+    <span class="badge ${a.status === "aceita" ? "ok" : "warn"}">${esc(a.status)}</span>
+    <h3 style="margin-top:10px">${esc(a.jobTitle || "Vaga")}</h3>
+    <p class="muted">${role === "empresa" ? `Candidato: ${esc(a.freelancerName || "")}` : `Empresa: ${esc(a.companyName || "")}`}</p>
+    <p>${esc(a.message || "")}</p>
+    ${role === "empresa" && a.status === "pendente" ? `<div class="row">
+      <button data-accept="${a.id}">Aceitar e reter pagamento</button>
+      <button class="secondary" data-msg="${a.freelancerId}" data-name="${esc(a.freelancerName || "")}">Mensagem</button></div>` : ""}
+  </article>`).join("") || `<div class="card muted">Nenhuma candidatura ainda.</div>`}</div>`;
+  panel.querySelectorAll("[data-accept]").forEach((b) => b.onclick = async () => {
+    try { await post(`/api/applications/${b.dataset.accept}/accept`); toast("Contrato criado e pagamento retido (simulado). Gere o QR em Contratos."); tab = "contratos"; render(); }
+    catch (e) { toast(e.message); }
+  });
+  bindJobButtons(panel);
+}
+
+async function panelContratos(panel, role) {
+  const { contracts } = await api("/api/contracts");
+  panel.innerHTML = `<div class="grid">${contracts.map((c) => `<article class="card" id="ctr-${c.id}">
+    <span class="badge ${c.status === "concluido" ? "ok" : "warn"}">${esc(c.status.replaceAll("_", " "))}</span>
+    <h3 style="margin-top:10px">${esc(c.jobTitle || "Serviço")}</h3>
+    <p class="muted">${esc(c.companyName || "")} × ${esc(c.freelancerName || "")}</p>
+    <p>Pagamento: <strong>${c.payment ? money(c.payment.amountCents) : "—"}</strong>
+       <span class="muted">(${esc(c.payment?.status.replaceAll("_", " ") || "")})</span></p>
+    ${c.checkinAt ? `<p class="muted">Check-in: ${new Date(c.checkinAt).toLocaleString("pt-BR")}</p>` : ""}
+    <div class="row">
+      ${role === "empresa" && c.status === "aguardando_checkin" ? `<button data-qr="${c.id}">Gerar QR de check-in</button>` : ""}
+      ${role === "empresa" && c.status === "em_execucao" ? `<button data-complete="${c.id}">Concluir e liberar pagamento</button>` : ""}
+    </div><div class="qrbox" id="qr-${c.id}"></div></article>`).join("")
+    || `<div class="card muted">Nenhum contrato ainda. ${role === "empresa" ? "Aceite uma candidatura para criar o primeiro." : "Candidate-se a uma vaga para começar."}</div>`}</div>
+    ${role === "freelancer" ? `<div class="card" style="margin-top:18px;max-width:640px"><h3>Check-in por QR code</h3>
+      <p class="muted">Na empresa, escaneie o QR exibido por ela. Neste protótipo web, cole o código do QR
+      (ou use a câmera, se o navegador suportar leitura de código de barras).</p>
+      <label>Código do QR</label><textarea id="checkinToken" placeholder="Cole aqui o token do QR…"></textarea>
+      <div class="row" style="margin-top:12px"><button id="checkinBtn">Confirmar chegada e iniciar serviço</button>
+      <button class="secondary" id="cameraBtn">Usar câmera</button></div>
+      <video id="cam" playsinline style="width:100%;border-radius:12px;margin-top:12px;display:none"></video></div>` : ""}`;
+
+  panel.querySelectorAll("[data-qr]").forEach((b) => b.onclick = async () => {
+    try {
+      const { qrSvg, token, expiresInSeconds } = await post(`/api/contracts/${b.dataset.qr}/checkin-token`);
+      document.getElementById(`qr-${b.dataset.qr}`).innerHTML =
+        `${qrSvg}<p class="muted">Válido por ${expiresInSeconds / 60} minutos · uso único<br/>Código para teste: <code>${esc(token)}</code></p>`;
+    } catch (e) { toast(e.message); }
+  });
+  panel.querySelectorAll("[data-complete]").forEach((b) => b.onclick = async () => {
+    try { await post(`/api/contracts/${b.dataset.complete}/complete`); toast("Serviço concluído e pagamento liberado (simulado)."); render(); }
+    catch (e) { toast(e.message); }
+  });
+  document.getElementById("checkinBtn")?.addEventListener("click", async () => {
+    try {
+      const r = await post("/api/checkin", { token: document.getElementById("checkinToken").value });
+      toast(r.message); render();
+    } catch (e) { toast(e.message); }
+  });
+  document.getElementById("cameraBtn")?.addEventListener("click", async () => {
+    // BarcodeDetector: disponível em Chrome/Android. Fallback = colar o código.
+    if (!("BarcodeDetector" in window)) return toast("Este navegador não lê QR pela câmera. Cole o código acima.");
+    try {
+      const video = document.getElementById("cam");
+      video.style.display = "block";
+      video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      await video.play();
+      const detector = new BarcodeDetector({ formats: ["qr_code"] });
+      const tick = async () => {
+        const codes = await detector.detect(video).catch(() => []);
+        if (codes[0]?.rawValue) {
+          document.getElementById("checkinToken").value = codes[0].rawValue;
+          video.srcObject.getTracks().forEach((t) => t.stop()); video.style.display = "none";
+          toast("QR lido! Toque em confirmar chegada.");
+          return;
+        }
+        if (video.srcObject) requestAnimationFrame(tick);
+      };
+      tick();
+    } catch { toast("Não foi possível abrir a câmera."); }
+  });
+}
+
+async function panelPagamentos(panel, role) {
+  const { payments } = await api("/api/payments");
+  panel.innerHTML = `<div class="grid">${payments.map((p) => `<article class="card">
+    <span class="badge ${p.status.startsWith("liberado") ? "ok" : "warn"}">${esc(p.status.replaceAll("_", " "))}</span>
+    <h3 style="margin-top:10px">${esc(p.jobTitle || "Serviço")}</h3>
+    <p class="muted">${role === "empresa" ? `Para: ${esc(p.freelancerName || "")}` : `De: ${esc(p.companyName || "")}`}</p>
+    <span class="price">${money(p.amountCents)}</span>
+    <p class="muted">${p.releasedAt ? `Liberado em ${new Date(p.releasedAt).toLocaleString("pt-BR")}` : "Retido até a conclusão do serviço."}</p>
+  </article>`).join("") || `<div class="card muted">Nenhum pagamento ainda.</div>`}</div>
+  <p class="muted">Valores simulados. Em produção, o dinheiro fica com um PSP licenciado (Pix/cartão com split), nunca na conta da plataforma sem autorização do Banco Central.</p>`;
+}
+
+async function panelMensagens(panel) {
+  const { messages } = await api("/api/messages");
+  const target = JSON.parse(localStorage.getItem("msgTo") || "null");
+  panel.innerHTML = `<div class="card" style="max-width:760px"><h2>Mensagens</h2>
+    ${messages.map((m) => `<div class="msg"><strong>${esc(m.fromName || "")}</strong>
+      <span class="muted">· ${new Date(m.createdAt).toLocaleString("pt-BR")}</span><br/>${esc(m.body)}
+      ${m.fromId !== session.user.id ? `<br/><button class="ghost" data-reply="${m.fromId}" data-name="${esc(m.fromName || "")}">Responder</button>` : ""}</div>`).join("")
+      || `<p class="muted">Nenhuma mensagem ainda.</p>`}
+    <hr style="border:0;border-top:1px solid var(--border);margin:18px 0" />
+    <label>Enviar para ${target ? esc(target.name) : "…"}</label>
+    <textarea id="msgBody" placeholder="Escreva sua mensagem (evite compartilhar dados pessoais fora da plataforma)"></textarea>
+    <button id="sendMsg" style="margin-top:12px" ${target ? "" : "disabled"}>Enviar mensagem</button>
+    ${target ? "" : `<p class="muted">Abra uma vaga ou candidatura e toque em “Mensagem” para escolher o destinatário.</p>`}</div>`;
+  panel.querySelectorAll("[data-reply]").forEach((b) => b.onclick = () => {
+    localStorage.setItem("msgTo", JSON.stringify({ id: b.dataset.reply, name: b.dataset.name })); render();
+  });
+  document.getElementById("sendMsg")?.addEventListener("click", async () => {
+    try { await post("/api/messages", { toUserId: target.id, body: document.getElementById("msgBody").value }); toast("Mensagem enviada!"); render(); }
+    catch (e) { toast(e.message); }
+  });
+}
+
+function render() { renderNav(); session ? viewDashboard() : viewAuth(); }
+render();
+
+</script>
+</body>
+</html>
