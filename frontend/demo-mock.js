@@ -29,11 +29,15 @@
         { id: uid("job"), companyId: empresa.id, title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, description: "Landing page responsiva com identidade visual existente.", status: "aberta" },
         { id: uid("job"), companyId: empresa.id, title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, description: "Inspeção de quadro elétrico e relatório fotográfico.", status: "aberta" },
       ],
-      applications: [], contracts: [], payments: [], messages: [], nonces: {},
+      applications: [], contracts: [], payments: [], messages: [], reviews: [], nonces: {},
     };
   }
   let db;
   try { db = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { db = seed(); }
+  // Migração defensiva: bancos salvos por versões anteriores não têm as coleções novas.
+  ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews"]
+    .forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
+  if (!db.nonces || typeof db.nonces !== "object") db.nonces = {};
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
   save();
 
@@ -136,13 +140,13 @@
       const nonce = uid("nonce") + uid("");
       db.nonces[nonce] = { contractId: contract.id, freelancerId: contract.freelancerId, usedAt: null, exp: Date.now() + 5 * 60 * 1000 };
       save();
-      const token = btoa(JSON.stringify({ nonce, contractId: contract.id }));
+      const token = "MF-" + btoa(JSON.stringify({ nonce, contractId: contract.id }));
       return reply(200, { token, expiresInSeconds: 300,
         qrSvg: `<div style="border:2px dashed #2563eb;border-radius:14px;padding:18px;margin:10px auto;max-width:280px"><strong>QR code de check-in</strong><br/><span style="color:#667085;font-size:13px">Nesta demo em arquivo único, copie o código abaixo e cole na área do freelancer. No projeto completo, aqui aparece o QR gráfico para escanear com a câmera.</span></div>` });
     }
     if (path === "checkin" && method === "POST") {
       if (me.role !== "freelancer") return err(403, "Somente o freelancer contratado faz check-in.");
-      let payload; try { payload = JSON.parse(atob(String(body.token || "").trim())); } catch (e) { return err(400, "Código inválido ou expirado. Peça um novo à empresa."); }
+      let payload; try { payload = JSON.parse(atob(String(body.token || "").trim().replace(/^MF-/i, ""))); } catch (e) { return err(400, "Código inválido ou expirado. Peça um novo à empresa."); }
       const rec = db.nonces[payload.nonce];
       if (!rec || rec.exp < Date.now()) return err(400, "Código inválido ou expirado. Peça um novo à empresa.");
       if (rec.freelancerId !== me.id) return err(403, "Este código foi emitido para outro freelancer.");
@@ -166,6 +170,77 @@
     if (path === "payments") return reply(200, { payments: db.payments
       .filter((p) => p.companyId === me.id || p.freelancerId === me.id)
       .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === db.contracts.find((c) => c.id === p.contractId)?.jobId)?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name })) });
+
+    if (path === "profile") {
+      const mine = (c) => c.companyId === me.id || c.freelancerId === me.id;
+      const received = db.reviews.filter((r) => r.toId === me.id);
+      return reply(200, { user: pub(me), stats: {
+        jobs: me.role === "empresa" ? db.jobs.filter((j) => j.companyId === me.id).length : db.jobs.filter((j) => j.status === "aberta").length,
+        applications: db.applications.filter((a) => me.role === "empresa" ? a.companyId === me.id : a.freelancerId === me.id).length,
+        contractsActive: db.contracts.filter((c) => mine(c) && c.status !== "concluido").length,
+        contractsDone: db.contracts.filter((c) => mine(c) && c.status === "concluido").length,
+        heldCents: db.payments.filter((p) => mine(p) && p.status.startsWith("retido")).reduce((x, p) => x + p.amountCents, 0),
+        releasedCents: db.payments.filter((p) => mine(p) && p.status.startsWith("liberado")).reduce((x, p) => x + p.amountCents, 0),
+        ratingCount: received.length,
+        ratingAvg: received.length ? Math.round((received.reduce((x, r) => x + r.rating, 0) / received.length) * 10) / 10 : null,
+      } });
+    }
+    if (path === "reviews" && method === "GET") {
+      const view = (r) => ({ ...r, fromName: userById(r.fromId)?.name, toName: userById(r.toId)?.name,
+        jobTitle: db.jobs.find((j) => j.id === db.contracts.find((c) => c.id === r.contractId)?.jobId)?.title });
+      const pending = db.contracts
+        .filter((c) => (c.companyId === me.id || c.freelancerId === me.id) && c.status === "concluido"
+          && !db.reviews.some((r) => r.contractId === c.id && r.fromId === me.id))
+        .map((c) => ({ contractId: c.id, jobTitle: db.jobs.find((j) => j.id === c.jobId)?.title,
+          counterpartName: userById(c.companyId === me.id ? c.freelancerId : c.companyId)?.name }));
+      return reply(200, { received: db.reviews.filter((r) => r.toId === me.id).map(view),
+        given: db.reviews.filter((r) => r.fromId === me.id).map(view), pending });
+    }
+    if (path === "reviews" && method === "POST") {
+      const contract = db.contracts.find((c) => c.id === body.contractId);
+      if (!contract || (contract.companyId !== me.id && contract.freelancerId !== me.id))
+        return err(404, "Contrato não encontrado.");
+      if (contract.status !== "concluido") return err(409, "Só é possível avaliar após a conclusão do serviço.");
+      if (!Number.isInteger(body.rating) || body.rating < 1 || body.rating > 5)
+        return err(400, "Escolha uma nota de 1 a 5 estrelas.");
+      if (db.reviews.some((r) => r.contractId === contract.id && r.fromId === me.id))
+        return err(409, "Você já avaliou este contrato.");
+      const review = { id: uid("rev"), contractId: contract.id, fromId: me.id,
+        toId: contract.companyId === me.id ? contract.freelancerId : contract.companyId,
+        rating: body.rating, comment: String(body.comment || "").trim().slice(0, 500),
+        createdAt: new Date().toISOString() };
+      db.reviews.push(review); save();
+      return reply(201, { review });
+    }
+    if (path === "notifications") {
+      // Derivadas do estado atual da demo (sem inventar eventos).
+      const list = [];
+      const jobTitle = (id) => db.jobs.find((j) => j.id === id)?.title || "Serviço";
+      if (me.role === "empresa") db.applications.filter((a) => a.companyId === me.id && a.status === "pendente")
+        .forEach((a) => list.push({ id: "n_" + a.id, icon: "📥", tab: "candidaturas",
+          title: "Nova candidatura", detail: `${userById(a.freelancerId)?.name || "Freelancer"} se candidatou a “${jobTitle(a.jobId)}”.` }));
+      if (me.role === "freelancer") db.applications.filter((a) => a.freelancerId === me.id && a.status === "aceita")
+        .forEach((a) => list.push({ id: "n_" + a.id, icon: "🎉", tab: "contratos",
+          title: "Candidatura aceita", detail: `Você foi contratado(a) para “${jobTitle(a.jobId)}”. Aguarde o código de check-in da empresa.` }));
+      db.contracts.filter((c) => c.companyId === me.id || c.freelancerId === me.id).forEach((c) => {
+        if (c.status === "aguardando_checkin") list.push({ id: "n_ctr_" + c.id, icon: "📷", tab: "contratos",
+          title: me.role === "empresa" ? "Gere o código de check-in" : "Check-in pendente",
+          detail: me.role === "empresa" ? `Mostre o código MF- ao freelancer na chegada para “${jobTitle(c.jobId)}”.`
+            : `Na chegada, peça o código MF- à empresa para iniciar “${jobTitle(c.jobId)}”.` });
+        if (c.status === "em_execucao" && me.role === "empresa") list.push({ id: "n_exec_" + c.id, icon: "🛠️", tab: "contratos",
+          title: "Serviço em execução", detail: `“${jobTitle(c.jobId)}” começou. Ao terminar, conclua para liberar o pagamento (simulado).` });
+        if (c.status === "concluido" && !db.reviews.some((r) => r.contractId === c.id && r.fromId === me.id))
+          list.push({ id: "n_rev_" + c.id, icon: "⭐", tab: "avaliacoes",
+            title: "Avalie o serviço concluído", detail: `Conte como foi “${jobTitle(c.jobId)}” para fortalecer a reputação na plataforma.` });
+      });
+      db.payments.filter((p) => (p.companyId === me.id || p.freelancerId === me.id) && p.status.startsWith("liberado"))
+        .forEach((p) => list.push({ id: "n_pay_" + p.id, icon: "💸", tab: "pagamentos",
+          title: "Pagamento liberado (simulado)", detail: `Valor de “${jobTitle(db.contracts.find((c) => c.id === p.contractId)?.jobId)}” liberado do escrow simulado.` }));
+      const unread = db.messages.filter((m) => m.toId === me.id);
+      if (unread.length) list.push({ id: "n_msg", icon: "💬", tab: "mensagens",
+        title: "Mensagens recebidas", detail: `Você tem ${unread.length} mensagem(ns) nesta demonstração.` });
+      return reply(200, { notifications: list });
+    }
     if (path === "messages" && method === "GET") return reply(200, { messages: db.messages
       .filter((x) => x.fromId === me.id || x.toId === me.id)
       .map((x) => ({ ...x, fromName: userById(x.fromId)?.name, toName: userById(x.toId)?.name })) });

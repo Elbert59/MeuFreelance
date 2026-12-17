@@ -14,6 +14,30 @@ Abra o arquivo `frontend/demo.html` (ou `meu-free-demo.html` enviado junto): é 
 demonstração em arquivo único que simula a API no navegador. Não abra o `index.html`
 solto — ele depende dos arquivos `styles.css` e `app.js` e do servidor.
 
+## Novidades da demonstração (2026-12-16)
+
+A demo em arquivo único (`index.html` da raiz / `frontend/demo.html`, publicada no
+GitHub Pages) ganhou visual novo e telas novas, sem mudar as regras do produto:
+
+- **Visual**: identidade mais moderna (gradientes, cards, avatar com iniciais),
+  barra de navegação inferior no celular, estados vazios ilustrados, status em
+  português, alvos de toque ≥ 44px, foco visível e labels acessíveis.
+- **Perfil**: dados da conta, documento mascarado, reputação e resumo da atividade.
+- **Financeiro** (evolução de Pagamentos): totais retidos/liberados do escrow
+  **simulado**, calculados dos contratos reais da demonstração.
+- **Avaliações**: após concluir um serviço, empresa e freelancer se avaliam
+  (1–5 estrelas + comentário, uma vez por contrato); média aparece no Perfil.
+- **Notificações**: avisos derivados do estado da conta (candidaturas, check-in
+  pendente, pagamento liberado, avaliações pendentes, mensagens).
+- **Visão geral**: ações rápidas e alerta de notificações.
+- Código de check-in da demo agora tem prefixo `MF-` (uso único, 5 minutos).
+- Bancos salvos por versões anteriores da demo são migrados automaticamente
+  (coleções novas criadas sem apagar os dados existentes).
+
+> As telas novas vivem na demonstração em arquivo único; o frontend/backend
+> separados ainda não têm as rotas de perfil/avaliações/notificações — é o
+> próximo passo para manter os dois em paridade.
+
 ## Como rodar o projeto completo
 
 Pré-requisito: Node.js 20+.
