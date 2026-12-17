@@ -158,7 +158,14 @@ export const server = http.createServer(async (req, res) => {
       if (!app || app.companyId !== user.id) return fail(res, 404, "Candidatura não encontrada.", origin);
       if (app.status !== "pendente") return fail(res, 409, "Candidatura já processada.", origin);
       const job = db.jobs.get(app.jobId);
+      if (!job) return fail(res, 404, "Vaga não encontrada.", origin);
+      if (job.status !== "aberta") return fail(res, 409, "Esta vaga já foi preenchida. Não é possível aceitar outra candidatura.", origin);
       app.status = "aceita"; job.status = "preenchida";
+      // As demais candidaturas pendentes da mesma vaga são recusadas automaticamente,
+      // para não gerar dois contratos/escrows para um único serviço.
+      for (const other of db.applications.values()) {
+        if (other.jobId === job.id && other.id !== app.id && other.status === "pendente") other.status = "recusada";
+      }
       const contract = { id: newId("ctr"), jobId: job.id, companyId: user.id, freelancerId: app.freelancerId, status: "aguardando_checkin", createdAt: new Date().toISOString(), checkinAt: null, completedAt: null };
       db.contracts.set(contract.id, contract);
       // Pagamento retido (escrow) SIMULADO. Produção: PSP licenciado (Pix/cartão)
@@ -241,6 +248,11 @@ export const server = http.createServer(async (req, res) => {
         .map((m) => ({ ...m, fromName: db.users.get(m.fromId)?.name, toName: db.users.get(m.toId)?.name }));
       return send(res, 200, { messages: list }, origin);
     }
+    if (path === "/api/messages/read" && req.method === "POST") {
+      const now = new Date().toISOString();
+      for (const m of db.messages) if (m.toId === user.id && !m.readAt) m.readAt = now;
+      return send(res, 200, { ok: true, unread: db.messages.filter((m) => m.toId === user.id && !m.readAt).length }, origin);
+    }
     if (path === "/api/messages" && req.method === "POST") {
       const { toUserId, body } = await readJson(req);
       const to = db.users.get(toUserId);
@@ -248,7 +260,7 @@ export const server = http.createServer(async (req, res) => {
       if (to.role === user.role) return fail(res, 400, "Mensagens são entre empresa e freelancer.", origin);
       const text = String(body || "").trim();
       if (!text || text.length > 2000) return fail(res, 400, "Mensagem vazia ou longa demais.", origin);
-      const msg = { id: newId("msg"), fromId: user.id, toId: to.id, body: text, createdAt: new Date().toISOString() };
+      const msg = { id: newId("msg"), fromId: user.id, toId: to.id, body: text, createdAt: new Date().toISOString(), readAt: null };
       db.messages.push(msg);
       return send(res, 201, { message: { ...msg, fromName: user.name, toName: to.name } }, origin);
     }
@@ -261,7 +273,7 @@ export const server = http.createServer(async (req, res) => {
         applications: [...db.applications.values()].filter((a) => user.role === "empresa" ? a.companyId === user.id : a.freelancerId === user.id).length,
         activeContracts: [...db.contracts.values()].filter((c) => mine(c) && c.status !== "concluido").length,
         paymentsHeldCents: [...db.payments.values()].filter((p) => mine(p) && p.status.startsWith("retido")).reduce((s, p) => s + p.amountCents, 0),
-        messages: db.messages.filter((m) => m.toId === user.id).length,
+        messages: db.messages.filter((m) => m.toId === user.id && !m.readAt).length,
       }, origin);
     }
 

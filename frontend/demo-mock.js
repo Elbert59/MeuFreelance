@@ -29,15 +29,22 @@
         { id: uid("job"), companyId: empresa.id, title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, description: "Landing page responsiva com identidade visual existente.", status: "aberta" },
         { id: uid("job"), companyId: empresa.id, title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, description: "Inspeção de quadro elétrico e relatório fotográfico.", status: "aberta" },
       ],
-      applications: [], contracts: [], payments: [], messages: [], reviews: [], nonces: {},
+      applications: [], contracts: [], payments: [], messages: [], reviews: [], nonces: {}, readNotifications: {},
     };
   }
   let db;
-  try { db = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { db = seed(); }
+  try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { db = null; }
+  // Validação mínima de formato: JSON válido mas com formato errado (ex.: lista ou
+  // texto) não pode travar a demo — nesse caso recomeça do seed de demonstração.
+  if (!db || typeof db !== "object" || Array.isArray(db)) db = seed();
   // Migração defensiva: bancos salvos por versões anteriores não têm as coleções novas.
   ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews"]
     .forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
-  if (!db.nonces || typeof db.nonces !== "object") db.nonces = {};
+  if (!db.users.length) { const fresh = seed(); db.users = fresh.users; if (!db.jobs.length) db.jobs = fresh.jobs; }
+  if (!db.nonces || typeof db.nonces !== "object" || Array.isArray(db.nonces)) db.nonces = {};
+  if (!db.readNotifications || typeof db.readNotifications !== "object" || Array.isArray(db.readNotifications)) db.readNotifications = {};
+  // Mensagens antigas (sem flag de leitura) contam como lidas, para não gerar aviso eterno.
+  db.messages.forEach((m) => { if (m && m.readAt === undefined) m.readAt = m.createdAt || new Date().toISOString(); });
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
   save();
 
@@ -97,13 +104,13 @@
         applications: db.applications.filter((a) => me.role === "empresa" ? a.companyId === me.id : a.freelancerId === me.id).length,
         activeContracts: db.contracts.filter((c) => mine(c) && c.status !== "concluido").length,
         paymentsHeldCents: db.payments.filter((p) => mine(p) && p.status.startsWith("retido")).reduce((s, p) => s + p.amountCents, 0),
-        messages: db.messages.filter((m) => m.toId === me.id).length });
+        messages: db.messages.filter((m) => m.toId === me.id && !m.readAt).length });
     }
     if (path === "jobs" && method === "POST") {
       if (me.role !== "empresa") return err(403, "Somente empresas publicam vagas.");
       if (!body.title || !body.category || !body.location || !body.description) return err(400, "Preencha título, categoria, local e descrição.");
       if (!Number.isInteger(body.budgetCents) || body.budgetCents <= 0) return err(400, "Informe um valor válido.");
-      const job = { id: uid("job"), companyId: me.id, status: "aberta", ...body };
+      const job = { id: uid("job"), companyId: me.id, title: body.title, category: body.category, location: body.location, description: body.description, budgetCents: body.budgetCents, status: "aberta" };
       db.jobs.push(job); save();
       return reply(201, { job: jobView(job) });
     }
@@ -125,7 +132,11 @@
       if (!app || app.companyId !== me.id) return err(404, "Candidatura não encontrada.");
       if (app.status !== "pendente") return err(409, "Candidatura já processada.");
       const job = db.jobs.find((j) => j.id === app.jobId);
+      if (!job) return err(404, "Vaga não encontrada.");
+      if (job.status !== "aberta") return err(409, "Esta vaga já foi preenchida. Não é possível aceitar outra candidatura.");
       app.status = "aceita"; job.status = "preenchida";
+      // As demais candidaturas pendentes da mesma vaga são recusadas automaticamente.
+      db.applications.forEach((a) => { if (a.jobId === job.id && a.id !== app.id && a.status === "pendente") a.status = "recusada"; });
       const contract = { id: uid("ctr"), jobId: job.id, companyId: me.id, freelancerId: app.freelancerId, status: "aguardando_checkin", checkinAt: null };
       db.contracts.push(contract);
       db.payments.push({ id: uid("pay"), contractId: contract.id, companyId: me.id, freelancerId: app.freelancerId, amountCents: job.budgetCents, status: "retido_escrow_simulado", releasedAt: null });
@@ -212,7 +223,7 @@
       db.reviews.push(review); save();
       return reply(201, { review });
     }
-    if (path === "notifications") {
+    if (path === "notifications" && method === "GET") {
       // Derivadas do estado atual da demo (sem inventar eventos).
       const list = [];
       const jobTitle = (id) => db.jobs.find((j) => j.id === id)?.title || "Serviço";
@@ -236,10 +247,25 @@
       db.payments.filter((p) => (p.companyId === me.id || p.freelancerId === me.id) && p.status.startsWith("liberado"))
         .forEach((p) => list.push({ id: "n_pay_" + p.id, icon: "💸", tab: "pagamentos",
           title: "Pagamento liberado (simulado)", detail: `Valor de “${jobTitle(db.contracts.find((c) => c.id === p.contractId)?.jobId)}” liberado do escrow simulado.` }));
-      const unread = db.messages.filter((m) => m.toId === me.id);
-      if (unread.length) list.push({ id: "n_msg", icon: "💬", tab: "mensagens",
-        title: "Mensagens recebidas", detail: `Você tem ${unread.length} mensagem(ns) nesta demonstração.` });
-      return reply(200, { notifications: list });
+      const unread = db.messages.filter((m) => m.toId === me.id && !m.readAt);
+      if (unread.length) list.push({ id: "n_msg_" + unread[unread.length - 1].id, icon: "💬", tab: "mensagens",
+        title: "Mensagens não lidas", detail: `Você tem ${unread.length} mensagem(ns) não lida(s) nesta demonstração.` });
+      const readIds = new Set(db.readNotifications[me.id] || []);
+      return reply(200, { notifications: list.filter((n) => !readIds.has(n.id)) });
+    }
+    if (path === "notifications/read" && method === "POST") {
+      const ids = Array.isArray(body.ids) ? body.ids : (body.id ? [body.id] : []);
+      const current = new Set(db.readNotifications[me.id] || []);
+      ids.forEach((id) => current.add(String(id)));
+      db.readNotifications[me.id] = [...current];
+      save();
+      return reply(200, { ok: true, read: db.readNotifications[me.id].length });
+    }
+    if (path === "messages/read" && method === "POST") {
+      const now = new Date().toISOString();
+      db.messages.forEach((m) => { if (m.toId === me.id && !m.readAt) m.readAt = now; });
+      save();
+      return reply(200, { ok: true, unread: db.messages.filter((m) => m.toId === me.id && !m.readAt).length });
     }
     if (path === "messages" && method === "GET") return reply(200, { messages: db.messages
       .filter((x) => x.fromId === me.id || x.toId === me.id)
@@ -249,7 +275,7 @@
       if (!to || to.id === me.id || to.role === me.role) return err(400, "Destinatário inválido.");
       const text = String(body.body || "").trim();
       if (!text) return err(400, "Mensagem vazia.");
-      const msg = { id: uid("msg"), fromId: me.id, toId: to.id, body: text, createdAt: new Date().toISOString() };
+      const msg = { id: uid("msg"), fromId: me.id, toId: to.id, body: text, createdAt: new Date().toISOString(), readAt: null };
       db.messages.push(msg); save();
       return reply(201, { message: msg });
     }

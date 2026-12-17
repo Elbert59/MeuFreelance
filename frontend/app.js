@@ -4,7 +4,23 @@
 const API = localStorage.getItem("apiBase") || "http://localhost:3333";
 const app = document.getElementById("app");
 const topNav = document.getElementById("topNav");
-let session = JSON.parse(localStorage.getItem("session") || "null");
+function readStored(key) { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; } }
+function validSession(s) {
+  return s && typeof s.token === "string" && s.user && typeof s.user.id === "string"
+    && typeof s.user.name === "string" && ["empresa", "freelancer"].includes(s.user.role) ? s : null;
+}
+let session = validSession(readStored("session"));
+// Câmera do leitor de QR: stream global para poder desligar ao trocar de aba/sair.
+let camStream = null;
+let camScanSeq = 0;
+function stopCamera() {
+  camScanSeq++;
+  if (camStream) { camStream.getTracks().forEach((t) => t.stop()); camStream = null; }
+  const v = document.getElementById("cam");
+  if (v) { v.srcObject = null; v.style.display = "none"; }
+  const b = document.getElementById("cameraStopBtn");
+  if (b) b.style.display = "none";
+}
 let tab = "inicio";
 let authMode = "login";
 let authRole = "freelancer";
@@ -33,7 +49,7 @@ function renderNav() {
        <button class="ghost" id="logoutBtn">Sair</button>`
     : `<span class="muted">Protótipo para testes</span>`;
   document.getElementById("logoutBtn")?.addEventListener("click", () => {
-    session = null; localStorage.removeItem("session"); tab = "inicio"; render();
+    stopCamera(); session = null; localStorage.removeItem("session"); localStorage.removeItem("msgTo"); tab = "inicio"; render();
   });
 }
 
@@ -136,7 +152,7 @@ async function panelInicio(panel, role) {
     <div class="card stat"><span class="muted">Candidaturas</span><b>${d.applications}</b></div>
     <div class="card stat"><span class="muted">Contratos ativos</span><b>${d.activeContracts}</b></div>
     <div class="card stat"><span class="muted">Retido em escrow (simulado)</span><b>${money(d.paymentsHeldCents)}</b></div>
-    <div class="card stat"><span class="muted">Mensagens recebidas</span><b>${d.messages}</b></div></div>
+    <div class="card stat"><span class="muted">Mensagens não lidas</span><b>${d.messages}</b></div></div>
     <div class="card"><h3>Como funciona</h3><ol class="muted" style="line-height:1.8">
       <li>Empresa publica a vaga e o freelancer se candidata.</li>
       <li>Ao aceitar, o valor fica <strong>retido</strong> (escrow) — ninguém recebe antes da entrega.</li>
@@ -232,7 +248,8 @@ async function panelContratos(panel, role) {
       (ou use a câmera, se o navegador suportar leitura de código de barras).</p>
       <label>Código do QR</label><textarea id="checkinToken" placeholder="Cole aqui o token do QR…"></textarea>
       <div class="row" style="margin-top:12px"><button id="checkinBtn">Confirmar chegada e iniciar serviço</button>
-      <button class="secondary" id="cameraBtn">Usar câmera</button></div>
+      <button class="secondary" id="cameraBtn">Usar câmera</button>
+      <button class="secondary" id="cameraStopBtn" style="display:none">Desligar câmera</button></div>
       <video id="cam" playsinline style="width:100%;border-radius:12px;margin-top:12px;display:none"></video></div>` : ""}`;
 
   panel.querySelectorAll("[data-qr]").forEach((b) => b.onclick = async () => {
@@ -252,27 +269,36 @@ async function panelContratos(panel, role) {
       toast(r.message); render();
     } catch (e) { toast(e.message); }
   });
+  document.getElementById("cameraStopBtn")?.addEventListener("click", () => { stopCamera(); toast("Câmera desligada."); });
   document.getElementById("cameraBtn")?.addEventListener("click", async () => {
     // BarcodeDetector: disponível em Chrome/Android. Fallback = colar o código.
     if (!("BarcodeDetector" in window)) return toast("Este navegador não lê QR pela câmera. Cole o código acima.");
+    stopCamera();
+    const seq = ++camScanSeq;
     try {
       const video = document.getElementById("cam");
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      // Se trocou de aba enquanto a câmera abria, desliga na hora.
+      if (seq !== camScanSeq || !document.body.contains(video)) { stopCamera(); return; }
+      video.srcObject = camStream;
       video.style.display = "block";
-      video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      document.getElementById("cameraStopBtn").style.display = "";
       await video.play();
       const detector = new BarcodeDetector({ formats: ["qr_code"] });
       const tick = async () => {
+        if (seq !== camScanSeq || !camStream) return;
         const codes = await detector.detect(video).catch(() => []);
+        if (seq !== camScanSeq || !camStream) return;
         if (codes[0]?.rawValue) {
           document.getElementById("checkinToken").value = codes[0].rawValue;
-          video.srcObject.getTracks().forEach((t) => t.stop()); video.style.display = "none";
+          stopCamera();
           toast("QR lido! Toque em confirmar chegada.");
           return;
         }
-        if (video.srcObject) requestAnimationFrame(tick);
+        requestAnimationFrame(tick);
       };
       tick();
-    } catch { toast("Não foi possível abrir a câmera."); }
+    } catch { stopCamera(); toast("Não foi possível abrir a câmera."); }
   });
 }
 
@@ -290,9 +316,12 @@ async function panelPagamentos(panel, role) {
 
 async function panelMensagens(panel) {
   const { messages } = await api("/api/messages");
-  const target = JSON.parse(localStorage.getItem("msgTo") || "null");
-  panel.innerHTML = `<div class="card" style="max-width:760px"><h2>Mensagens</h2>
-    ${messages.map((m) => `<div class="msg"><strong>${esc(m.fromName || "")}</strong>
+  const unreadIds = new Set(messages.filter((m) => m.toId === session.user.id && !m.readAt).map((m) => m.id));
+  if (unreadIds.size) await post("/api/messages/read").catch(() => {});
+  const targetRaw = readStored("msgTo");
+  const target = targetRaw && typeof targetRaw.id === "string" && typeof targetRaw.name === "string" ? targetRaw : null;
+  panel.innerHTML = `<div class="card" style="max-width:760px"><h2>Mensagens${unreadIds.size ? ` <span class="badge">${unreadIds.size} nova(s)</span>` : ""}</h2>
+    ${messages.map((m) => `<div class="msg"><strong>${esc(m.fromName || "")}</strong>${unreadIds.has(m.id) ? ` <span class="badge teal">nova</span>` : ""}
       <span class="muted">· ${new Date(m.createdAt).toLocaleString("pt-BR")}</span><br/>${esc(m.body)}
       ${m.fromId !== session.user.id ? `<br/><button class="ghost" data-reply="${m.fromId}" data-name="${esc(m.fromName || "")}">Responder</button>` : ""}</div>`).join("")
       || `<p class="muted">Nenhuma mensagem ainda.</p>`}
@@ -310,5 +339,5 @@ async function panelMensagens(panel) {
   });
 }
 
-function render() { renderNav(); session ? viewDashboard() : viewAuth(); }
+function render() { stopCamera(); renderNav(); session ? viewDashboard() : viewAuth(); }
 render();

@@ -4,6 +4,15 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Meu Free — empresas e freelancers com check-in por QR</title>
+  <meta name="description" content="Meu Free: empresas com CNPJ contratam freelancers (CPF ou CNPJ) com pagamento retido em escrow simulado e check-in por código de uso único. Demonstração interativa — não use dados reais." />
+  <meta name="theme-color" content="#2456e6" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="pt_BR" />
+  <meta property="og:site_name" content="Meu Free" />
+  <meta property="og:title" content="Meu Free — empresas e freelancers com check-in por QR" />
+  <meta property="og:description" content="Publique vagas, candidate-se, retenha o pagamento (escrow simulado) e inicie o serviço com check-in por código de uso único. Demonstração interativa." />
+  <meta property="og:url" content="https://elbert59.github.io/MeuFreelance/" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232456e6'/%3E%3Ctext x='32' y='42' font-family='Arial,sans-serif' font-size='24' font-weight='bold' fill='white' text-anchor='middle'%3EMF%3C/text%3E%3C/svg%3E" />
   <style>
 :root{--bg:#eef1f8;--card:#fff;--text:#131a26;--muted:#55627a;--brand:#2456e6;--brand-dark:#173a9e;--brand2:#0aa79b;--danger:#c81e1e;--ok:#12733c;--warn:#9a5b00;--border:#dde3ef;--radius:18px;--shadow:0 10px 30px rgba(19,32,68,.08)}
 *{box-sizing:border-box}
@@ -29,7 +38,7 @@ h1 .grad{background:linear-gradient(92deg,var(--brand),var(--brand2));-webkit-ba
 h2{margin:0 0 14px;letter-spacing:-.01em}h3{margin:0 0 6px}
 .muted{color:var(--muted)}.small{font-size:13px}
 .badge{display:inline-flex;align-items:center;gap:5px;padding:4px 11px;border-radius:999px;background:#e8efff;color:var(--brand-dark);font-size:12px;font-weight:700}
-.badge.ok{background:#e2f5e9;color:var(--ok)}.badge.warn{background:#fdf0d7;color:var(--warn)}.badge.teal{background:#dff5f2;color:#066e64}
+.badge.ok{background:#e2f5e9;color:var(--ok)}.badge.warn{background:#fdf0d7;color:var(--warn)}.badge.teal{background:#dff5f2;color:#066e64}.badge.bad{background:#fde8e8;color:var(--danger)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(282px,1fr));gap:16px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:14px;margin:18px 0}
 .stat b{font-size:27px;display:block;letter-spacing:-.02em;margin-top:2px}
@@ -132,15 +141,22 @@ ul.clean{padding-left:19px;line-height:1.75}
         { id: uid("job"), companyId: empresa.id, title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, description: "Landing page responsiva com identidade visual existente.", status: "aberta" },
         { id: uid("job"), companyId: empresa.id, title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, description: "Inspeção de quadro elétrico e relatório fotográfico.", status: "aberta" },
       ],
-      applications: [], contracts: [], payments: [], messages: [], reviews: [], nonces: {},
+      applications: [], contracts: [], payments: [], messages: [], reviews: [], nonces: {}, readNotifications: {},
     };
   }
   let db;
-  try { db = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { db = seed(); }
+  try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { db = null; }
+  // Validação mínima de formato: JSON válido mas com formato errado (ex.: lista ou
+  // texto) não pode travar a demo — nesse caso recomeça do seed de demonstração.
+  if (!db || typeof db !== "object" || Array.isArray(db)) db = seed();
   // Migração defensiva: bancos salvos por versões anteriores não têm as coleções novas.
   ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews"]
     .forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
-  if (!db.nonces || typeof db.nonces !== "object") db.nonces = {};
+  if (!db.users.length) { const fresh = seed(); db.users = fresh.users; if (!db.jobs.length) db.jobs = fresh.jobs; }
+  if (!db.nonces || typeof db.nonces !== "object" || Array.isArray(db.nonces)) db.nonces = {};
+  if (!db.readNotifications || typeof db.readNotifications !== "object" || Array.isArray(db.readNotifications)) db.readNotifications = {};
+  // Mensagens antigas (sem flag de leitura) contam como lidas, para não gerar aviso eterno.
+  db.messages.forEach((m) => { if (m && m.readAt === undefined) m.readAt = m.createdAt || new Date().toISOString(); });
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
   save();
 
@@ -200,13 +216,13 @@ ul.clean{padding-left:19px;line-height:1.75}
         applications: db.applications.filter((a) => me.role === "empresa" ? a.companyId === me.id : a.freelancerId === me.id).length,
         activeContracts: db.contracts.filter((c) => mine(c) && c.status !== "concluido").length,
         paymentsHeldCents: db.payments.filter((p) => mine(p) && p.status.startsWith("retido")).reduce((s, p) => s + p.amountCents, 0),
-        messages: db.messages.filter((m) => m.toId === me.id).length });
+        messages: db.messages.filter((m) => m.toId === me.id && !m.readAt).length });
     }
     if (path === "jobs" && method === "POST") {
       if (me.role !== "empresa") return err(403, "Somente empresas publicam vagas.");
       if (!body.title || !body.category || !body.location || !body.description) return err(400, "Preencha título, categoria, local e descrição.");
       if (!Number.isInteger(body.budgetCents) || body.budgetCents <= 0) return err(400, "Informe um valor válido.");
-      const job = { id: uid("job"), companyId: me.id, status: "aberta", ...body };
+      const job = { id: uid("job"), companyId: me.id, title: body.title, category: body.category, location: body.location, description: body.description, budgetCents: body.budgetCents, status: "aberta" };
       db.jobs.push(job); save();
       return reply(201, { job: jobView(job) });
     }
@@ -228,7 +244,11 @@ ul.clean{padding-left:19px;line-height:1.75}
       if (!app || app.companyId !== me.id) return err(404, "Candidatura não encontrada.");
       if (app.status !== "pendente") return err(409, "Candidatura já processada.");
       const job = db.jobs.find((j) => j.id === app.jobId);
+      if (!job) return err(404, "Vaga não encontrada.");
+      if (job.status !== "aberta") return err(409, "Esta vaga já foi preenchida. Não é possível aceitar outra candidatura.");
       app.status = "aceita"; job.status = "preenchida";
+      // As demais candidaturas pendentes da mesma vaga são recusadas automaticamente.
+      db.applications.forEach((a) => { if (a.jobId === job.id && a.id !== app.id && a.status === "pendente") a.status = "recusada"; });
       const contract = { id: uid("ctr"), jobId: job.id, companyId: me.id, freelancerId: app.freelancerId, status: "aguardando_checkin", checkinAt: null };
       db.contracts.push(contract);
       db.payments.push({ id: uid("pay"), contractId: contract.id, companyId: me.id, freelancerId: app.freelancerId, amountCents: job.budgetCents, status: "retido_escrow_simulado", releasedAt: null });
@@ -315,7 +335,7 @@ ul.clean{padding-left:19px;line-height:1.75}
       db.reviews.push(review); save();
       return reply(201, { review });
     }
-    if (path === "notifications") {
+    if (path === "notifications" && method === "GET") {
       // Derivadas do estado atual da demo (sem inventar eventos).
       const list = [];
       const jobTitle = (id) => db.jobs.find((j) => j.id === id)?.title || "Serviço";
@@ -339,10 +359,25 @@ ul.clean{padding-left:19px;line-height:1.75}
       db.payments.filter((p) => (p.companyId === me.id || p.freelancerId === me.id) && p.status.startsWith("liberado"))
         .forEach((p) => list.push({ id: "n_pay_" + p.id, icon: "💸", tab: "pagamentos",
           title: "Pagamento liberado (simulado)", detail: `Valor de “${jobTitle(db.contracts.find((c) => c.id === p.contractId)?.jobId)}” liberado do escrow simulado.` }));
-      const unread = db.messages.filter((m) => m.toId === me.id);
-      if (unread.length) list.push({ id: "n_msg", icon: "💬", tab: "mensagens",
-        title: "Mensagens recebidas", detail: `Você tem ${unread.length} mensagem(ns) nesta demonstração.` });
-      return reply(200, { notifications: list });
+      const unread = db.messages.filter((m) => m.toId === me.id && !m.readAt);
+      if (unread.length) list.push({ id: "n_msg_" + unread[unread.length - 1].id, icon: "💬", tab: "mensagens",
+        title: "Mensagens não lidas", detail: `Você tem ${unread.length} mensagem(ns) não lida(s) nesta demonstração.` });
+      const readIds = new Set(db.readNotifications[me.id] || []);
+      return reply(200, { notifications: list.filter((n) => !readIds.has(n.id)) });
+    }
+    if (path === "notifications/read" && method === "POST") {
+      const ids = Array.isArray(body.ids) ? body.ids : (body.id ? [body.id] : []);
+      const current = new Set(db.readNotifications[me.id] || []);
+      ids.forEach((id) => current.add(String(id)));
+      db.readNotifications[me.id] = [...current];
+      save();
+      return reply(200, { ok: true, read: db.readNotifications[me.id].length });
+    }
+    if (path === "messages/read" && method === "POST") {
+      const now = new Date().toISOString();
+      db.messages.forEach((m) => { if (m.toId === me.id && !m.readAt) m.readAt = now; });
+      save();
+      return reply(200, { ok: true, unread: db.messages.filter((m) => m.toId === me.id && !m.readAt).length });
     }
     if (path === "messages" && method === "GET") return reply(200, { messages: db.messages
       .filter((x) => x.fromId === me.id || x.toId === me.id)
@@ -352,7 +387,7 @@ ul.clean{padding-left:19px;line-height:1.75}
       if (!to || to.id === me.id || to.role === me.role) return err(400, "Destinatário inválido.");
       const text = String(body.body || "").trim();
       if (!text) return err(400, "Mensagem vazia.");
-      const msg = { id: uid("msg"), fromId: me.id, toId: to.id, body: text, createdAt: new Date().toISOString() };
+      const msg = { id: uid("msg"), fromId: me.id, toId: to.id, body: text, createdAt: new Date().toISOString(), readAt: null };
       db.messages.push(msg); save();
       return reply(201, { message: msg });
     }
@@ -368,7 +403,23 @@ ul.clean{padding-left:19px;line-height:1.75}
 const API = localStorage.getItem("apiBase") || "http://localhost:3333";
 const app = document.getElementById("app");
 const topNav = document.getElementById("topNav");
-let session = JSON.parse(localStorage.getItem("session") || "null");
+function readStored(key) { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; } }
+function validSession(s) {
+  return s && typeof s.token === "string" && s.user && typeof s.user.id === "string"
+    && typeof s.user.name === "string" && ["empresa", "freelancer"].includes(s.user.role) ? s : null;
+}
+let session = validSession(readStored("session"));
+// Câmera do leitor de QR: stream global para poder desligar ao trocar de aba/sair.
+let camStream = null;
+let camScanSeq = 0;
+function stopCamera() {
+  camScanSeq++;
+  if (camStream) { camStream.getTracks().forEach((t) => t.stop()); camStream = null; }
+  const v = document.getElementById("cam");
+  if (v) { v.srcObject = null; v.style.display = "none"; }
+  const b = document.getElementById("cameraStopBtn");
+  if (b) b.style.display = "none";
+}
 let tab = "inicio";
 let authMode = "login";
 let authRole = "freelancer";
@@ -376,7 +427,7 @@ let authRole = "freelancer";
 const money = (cents) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const initials = (name = "?") => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
-const STATUS = { aberta: "Aberta", preenchida: "Preenchida", pendente: "Pendente", aceita: "Aceita",
+const STATUS = { aberta: "Aberta", preenchida: "Preenchida", pendente: "Pendente", aceita: "Aceita", recusada: "Recusada",
   aguardando_checkin: "Aguardando check-in", em_execucao: "Em execução", concluido: "Concluído",
   retido_escrow_simulado: "Retido em escrow (simulado)", liberado_simulado: "Liberado (simulado)" };
 const statusLabel = (st) => STATUS[st] || String(st || "").replaceAll("_", " ");
@@ -405,7 +456,7 @@ function renderNav() {
        <button class="ghost" id="logoutBtn">Sair</button>`
     : `<span class="badge teal">Demonstração</span>`;
   document.getElementById("logoutBtn")?.addEventListener("click", () => {
-    session = null; localStorage.removeItem("session"); tab = "inicio"; render();
+    stopCamera(); session = null; localStorage.removeItem("session"); localStorage.removeItem("msgTo"); tab = "inicio"; render();
   });
 }
 
@@ -426,14 +477,14 @@ function viewAuth() {
         <div class="step"><b>4</b><strong>Conclua e avalie</strong><br/><span class="muted small">Pagamento liberado (simulado) e reputação registrada.</span></div>
       </div>
       <div class="card" style="margin-top:16px">
-        <h3>Ideias de segurança já aplicadas neste protótipo</h3>
-        <ul class="clean muted">
-          <li>Empresa só com CNPJ; freelancer com CPF ou CNPJ (dígitos verificadores validados).</li>
-          <li>Senhas com hash scrypt + salt; token assinado com expiração; rate-limit no login.</li>
-          <li>QR assinado, de uso único (anti-replay) e vinculado ao freelancer contratado.</li>
-          <li>Documento mascarado para outros usuários; trilha de auditoria das ações críticas.</li>
-          <li>Produção: KYC, 2FA, Pix via PSP licenciado, geolocalização opcional no check-in e LGPD.</li>
-        </ul>
+        <h3>Segurança: o que é demonstração e o que é projeto completo</h3>
+        <p class="muted" style="margin:0 0 6px"><strong>Nesta demonstração:</strong> os dados ficam só neste navegador
+        (localStorage), o pagamento é um escrow <strong>simulado</strong> e as contas são de teste — <strong>não use dados reais</strong>.
+        Valem aqui as regras do produto: empresa só com CNPJ, freelancer com CPF ou CNPJ (dígitos verificadores
+        validados), documento mascarado e código de check-in MF- de uso único, válido por 5 minutos.</p>
+        <p class="muted" style="margin:0"><strong>No projeto completo</strong> (frontend e backend separados, fora desta página):
+        senhas com hash scrypt + salt, token assinado com expiração, rate-limit no login, QR assinado anti-replay
+        e trilha de auditoria. Produção ainda exige KYC, 2FA, Pix via PSP licenciado e LGPD.</p>
       </div>
     </div>
     <div class="card">
@@ -521,7 +572,7 @@ async function panelInicio(panel, role) {
     <div class="card stat"><span class="muted">Candidaturas</span><b>${d.applications}</b></div>
     <div class="card stat"><span class="muted">Contratos ativos</span><b>${d.activeContracts}</b></div>
     <div class="card stat"><span class="muted">Retido em escrow (simulado)</span><b>${money(d.paymentsHeldCents)}</b></div>
-    <div class="card stat"><span class="muted">Mensagens recebidas</span><b>${d.messages}</b></div></div>
+    <div class="card stat"><span class="muted">Mensagens não lidas</span><b>${d.messages}</b></div></div>
     ${notif.notifications.length ? `<div class="card" style="border-color:#f3d9a4;background:#fffaf0"><h3>🔔 ${notif.notifications.length} aviso(s) para você</h3>
       <p class="muted" style="margin:0 0 12px">${esc(notif.notifications[0].title)} — ${esc(notif.notifications[0].detail)}</p>
       <button class="secondary" data-goto="notificacoes">Ver notificações</button></div>` : ""}
@@ -596,7 +647,7 @@ function panelPublicar(panel) {
 async function panelCandidaturas(panel, role) {
   const { applications } = await api("/api/applications");
   panel.innerHTML = `<div class="grid">${applications.map((a) => `<article class="card">
-    <span class="badge ${a.status === "aceita" ? "ok" : "warn"}">${esc(statusLabel(a.status))}</span>
+    <span class="badge ${a.status === "aceita" ? "ok" : a.status === "recusada" ? "bad" : "warn"}">${esc(statusLabel(a.status))}</span>
     <h3 style="margin-top:10px">${esc(a.jobTitle || "Vaga")}</h3>
     <p class="muted">${role === "empresa" ? `Candidato: ${esc(a.freelancerName || "")}` : `Empresa: ${esc(a.companyName || "")}`}</p>
     <p>${esc(a.message || "")}</p>
@@ -630,7 +681,8 @@ async function panelContratos(panel, role) {
       (ou use a câmera, se o navegador suportar leitura de código de barras).</p>
       <label for="checkinToken">Código de check-in (começa com MF-)</label><textarea id="checkinToken" placeholder="Cole aqui o código MF-…"></textarea>
       <div class="row" style="margin-top:12px"><button id="checkinBtn">Confirmar chegada e iniciar serviço</button>
-      <button class="secondary" id="cameraBtn">Usar câmera</button></div>
+      <button class="secondary" id="cameraBtn">Usar câmera</button>
+      <button class="secondary" id="cameraStopBtn" style="display:none">Desligar câmera</button></div>
       <video id="cam" playsinline style="width:100%;border-radius:12px;margin-top:12px;display:none"></video></div>` : ""}`;
 
   panel.querySelectorAll("[data-qr]").forEach((b) => b.onclick = async () => {
@@ -650,27 +702,36 @@ async function panelContratos(panel, role) {
       toast(r.message); render();
     } catch (e) { toast(e.message); }
   });
+  document.getElementById("cameraStopBtn")?.addEventListener("click", () => { stopCamera(); toast("Câmera desligada."); });
   document.getElementById("cameraBtn")?.addEventListener("click", async () => {
     // BarcodeDetector: disponível em Chrome/Android. Fallback = colar o código.
     if (!("BarcodeDetector" in window)) return toast("Este navegador não lê QR pela câmera. Cole o código acima.");
+    stopCamera();
+    const seq = ++camScanSeq;
     try {
       const video = document.getElementById("cam");
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      // Se trocou de aba enquanto a câmera abria, desliga na hora.
+      if (seq !== camScanSeq || !document.body.contains(video)) { stopCamera(); return; }
+      video.srcObject = camStream;
       video.style.display = "block";
-      video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      document.getElementById("cameraStopBtn").style.display = "";
       await video.play();
       const detector = new BarcodeDetector({ formats: ["qr_code"] });
       const tick = async () => {
+        if (seq !== camScanSeq || !camStream) return;
         const codes = await detector.detect(video).catch(() => []);
+        if (seq !== camScanSeq || !camStream) return;
         if (codes[0]?.rawValue) {
           document.getElementById("checkinToken").value = codes[0].rawValue;
-          video.srcObject.getTracks().forEach((t) => t.stop()); video.style.display = "none";
+          stopCamera();
           toast("QR lido! Toque em confirmar chegada.");
           return;
         }
-        if (video.srcObject) requestAnimationFrame(tick);
+        requestAnimationFrame(tick);
       };
       tick();
-    } catch { toast("Não foi possível abrir a câmera."); }
+    } catch { stopCamera(); toast("Não foi possível abrir a câmera."); }
   });
 }
 
@@ -697,13 +758,24 @@ async function panelPagamentos(panel, role) {
 
 async function panelNotificacoes(panel) {
   const { notifications } = await api("/api/notifications");
-  panel.innerHTML = `<h2>Notificações</h2>
-    <p class="muted">Avisos gerados a partir do estado atual da sua conta nesta demonstração.</p>
+  panel.innerHTML = `<div class="row spread"><h2>Notificações</h2>
+    ${notifications.length ? `<button class="secondary" id="markAllRead">Marcar todas como lidas</button>` : ""}</div>
+    <p class="muted">Avisos gerados a partir do estado atual da sua conta nesta demonstração. Avisos lidos não voltam a aparecer.</p>
     ${notifications.map((n) => `<div class="notif"><span class="nic" aria-hidden="true">${n.icon}</span>
       <div style="flex:1"><strong>${esc(n.title)}</strong><br/><span class="muted">${esc(n.detail)}</span></div>
-      <button class="secondary" data-goto="${esc(n.tab)}">Abrir</button></div>`).join("")
+      <span class="row"><button class="secondary" data-open="${esc(n.id)}" data-goto="${esc(n.tab)}">Abrir</button>
+      <button class="ghost" data-read="${esc(n.id)}">Marcar como lida</button></span></div>`).join("")
       || emptyState("🔔", "Tudo em dia", "Nenhum aviso pendente por aqui.")}`;
-  panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });
+  const markRead = async (ids) => { try { await post("/api/notifications/read", { ids }); } catch { /* aviso some na próxima leitura */ } };
+  panel.querySelectorAll("[data-open]").forEach((b) => b.onclick = async () => {
+    await markRead([b.dataset.open]); tab = b.dataset.goto; render(); window.scrollTo({ top: 0 });
+  });
+  panel.querySelectorAll("[data-read]").forEach((b) => b.onclick = async () => {
+    await markRead([b.dataset.read]); toast("Notificação marcada como lida."); render();
+  });
+  document.getElementById("markAllRead")?.addEventListener("click", async () => {
+    await markRead(notifications.map((n) => n.id)); toast("Todas as notificações marcadas como lidas."); render();
+  });
 }
 
 async function panelAvaliacoes(panel) {
@@ -792,9 +864,12 @@ async function panelPerfil(panel, role) {
 
 async function panelMensagens(panel) {
   const { messages } = await api("/api/messages");
-  const target = JSON.parse(localStorage.getItem("msgTo") || "null");
-  panel.innerHTML = `<div class="card" style="max-width:760px"><h2>Mensagens</h2>
-    ${messages.map((m) => `<div class="msg ${m.fromId === session.user.id ? "mine" : ""}"><strong>${m.fromId === session.user.id ? "Você" : esc(m.fromName || "")}</strong>
+  const unreadIds = new Set(messages.filter((m) => m.toId === session.user.id && !m.readAt).map((m) => m.id));
+  if (unreadIds.size) await post("/api/messages/read").catch(() => {});
+  const targetRaw = readStored("msgTo");
+  const target = targetRaw && typeof targetRaw.id === "string" && typeof targetRaw.name === "string" ? targetRaw : null;
+  panel.innerHTML = `<div class="card" style="max-width:760px"><h2>Mensagens${unreadIds.size ? ` <span class="badge">${unreadIds.size} nova(s)</span>` : ""}</h2>
+    ${messages.map((m) => `<div class="msg ${m.fromId === session.user.id ? "mine" : ""}"><strong>${m.fromId === session.user.id ? "Você" : esc(m.fromName || "")}</strong>${unreadIds.has(m.id) ? ` <span class="badge teal">nova</span>` : ""}
       <span class="muted">· ${new Date(m.createdAt).toLocaleString("pt-BR")}</span><br/>${esc(m.body)}
       ${m.fromId !== session.user.id ? `<br/><button class="ghost" data-reply="${m.fromId}" data-name="${esc(m.fromName || "")}">Responder</button>` : ""}</div>`).join("")
       || emptyState("💬", "Nenhuma mensagem ainda", "Abra uma vaga ou candidatura e toque em Mensagem.")}
@@ -812,7 +887,7 @@ async function panelMensagens(panel) {
   });
 }
 
-function render() { renderNav(); session ? viewDashboard() : viewAuth(); }
+function render() { stopCamera(); renderNav(); session ? viewDashboard() : viewAuth(); }
 render();
 
 </script>
