@@ -229,3 +229,14 @@ button.danger-outline{color:var(--danger)}
 .reject-note{border-left-color:var(--danger);background:#fdf3f3}
 @media(max-width:420px){.modal-backdrop{padding:10px}.modal{padding:16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+/* Máscaras e validação inline: erro curto sob o campo, sem mover o botão */
+.field-error{color:var(--danger);font-size:13px;font-weight:650;margin:6px 0 0;line-height:1.35}
+.field-error[hidden]{display:none}
+input[aria-invalid="true"]{border-color:var(--danger)}
+input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
+.password-wrap{display:flex;gap:8px;align-items:stretch}
+.password-wrap input{flex:1;min-width:0}
+.pw-toggle{flex:0 0 auto;min-height:48px;padding:11px 12px}
+.pw-hint{margin-top:6px}
+.filters .field-error{grid-column:1/-1;margin-top:0}

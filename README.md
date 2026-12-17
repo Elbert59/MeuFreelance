@@ -223,6 +223,25 @@ Política implementada em paridade (backend, frontend separado e demo):
   recandidatura bloqueada, RBAC, vaga/escrow intactos, padrão sem motivo e
   recusa automática) + smoke do mock com o mesmo fluxo.
 
+## Máscaras e validação nos formulários (2026-12-17)
+
+- **CPF/CNPJ** formatados enquanto digita no cadastro (empresa sempre CNPJ;
+  freelancer alterna CPF/CNPJ), aceitando colar com ou sem pontuação e
+  enviando só dígitos para a API. Erro inline curto ao sair do campo
+  (incompleto, dígito verificador inválido, empresa com CPF).
+- **Moeda brasileira** na diária, nos filtros mín/máx e no saque: digita em
+  centavos (`150000` vira `1.500,00`), conversão sem ponto flutuante e
+  quebra diária + taxa de 10% ao vivo. Faixa mín. maior que a máx. e saque
+  acima do saldo são avisados na tela.
+- **Chave Pix** formatada conforme o tipo detectado (telefone com DDD,
+  CPF/CNPJ com máscara; e-mail e aleatória intactos), com erro inline.
+- **E-mail e senha** com validação inline (mesma regra do servidor) e botão
+  mostrar/ocultar senha. Erros acessíveis (`aria-invalid`/`aria-describedby`),
+  foco no primeiro campo inválido e cursor preservado ao apagar no meio da
+  máscara. O servidor continua sendo a autoridade de todas as validações.
+- Testes: **29/29** (6 novos de lógica de máscaras em
+  `backend/test/masks.test.js`) + smoke do mock e dos servidores reais.
+
 ## Como rodar o projeto completo
 
 Pré-requisito: Node.js 20+.

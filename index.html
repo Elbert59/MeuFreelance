@@ -248,6 +248,17 @@ button.danger-outline{color:var(--danger)}
 .reject-note{border-left-color:var(--danger);background:#fdf3f3}
 @media(max-width:420px){.modal-backdrop{padding:10px}.modal{padding:16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+/* Máscaras e validação inline: erro curto sob o campo, sem mover o botão */
+.field-error{color:var(--danger);font-size:13px;font-weight:650;margin:6px 0 0;line-height:1.35}
+.field-error[hidden]{display:none}
+input[aria-invalid="true"]{border-color:var(--danger)}
+input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
+.password-wrap{display:flex;gap:8px;align-items:stretch}
+.password-wrap input{flex:1;min-width:0}
+.pw-toggle{flex:0 0 auto;min-height:48px;padding:11px 12px}
+.pw-hint{margin-top:6px}
+.filters .field-error{grid-column:1/-1;margin-top:0}
 </style>
 </head>
 <body>
@@ -1074,6 +1085,7 @@ function stopCamera() {
 let tab = "inicio";
 let authMode = "login";
 let authRole = "freelancer";
+const authDraft = { name: "", document: "", email: "" }; // não perde o digitado ao trocar aba/tipo
 
 const money = (cents) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1097,6 +1109,171 @@ const rulesHtml = `<div class="card rules"><h3>Taxa, estorno e prazos</h3>
     <dt>Carteira</dt><dd>Saldo disponível pode ser sacado (simulado). Crédito de taxa só abate vagas.</dd>
   </dl>
   <p class="muted small">Protótipo: nenhum Pix real. Em produção, PSP licenciado faz o split diária/taxa.</p></div>`;
+/* masks:start — funções puras de máscara/validação (testadas em backend/test/masks.test.js).
+   O servidor continua sendo a autoridade; aqui é só UX: formatar enquanto digita
+   e avisar cedo, sem travar a digitação. */
+const onlyDigits = (v = "") => String(v).replace(/\D/g, "");
+function formatCPF(v) {
+  const d = onlyDigits(v).slice(0, 11);
+  return d.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2");
+}
+function formatCNPJ(v) {
+  const d = onlyDigits(v).slice(0, 14);
+  return d.replace(/(\d{2})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2")
+    .replace(/(\d{3})(\d)/, "$1/$2").replace(/(\d{4})(\d{1,2})$/, "$1-$2");
+}
+// Empresa: sempre CNPJ. Freelancer: CPF até 11 dígitos, CNPJ acima disso.
+function formatDocument(v, role) {
+  const d = onlyDigits(v);
+  if (role === "empresa") return formatCNPJ(d);
+  return d.length > 11 ? formatCNPJ(d) : formatCPF(d);
+}
+function isValidCPF(input) {
+  const cpf = onlyDigits(input);
+  if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
+  const check = (len) => {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += Number(cpf[i]) * (len + 1 - i);
+    const rest = (sum * 10) % 11;
+    return (rest === 10 ? 0 : rest) === Number(cpf[len]);
+  };
+  return check(9) && check(10);
+}
+function isValidCNPJ(input) {
+  const cnpj = onlyDigits(input);
+  if (cnpj.length !== 14 || /^(\d)\1{13}$/.test(cnpj)) return false;
+  const calc = (len) => {
+    let sum = 0, weight = len - 7;
+    for (let i = 0; i < len; i++) { sum += Number(cnpj[i]) * weight--; if (weight < 2) weight = 9; }
+    const rest = sum % 11;
+    return (rest < 2 ? 0 : 11 - rest) === Number(cnpj[len]);
+  };
+  return calc(12) && calc(13);
+}
+// Mensagem curta de erro do documento ("" = válido). Espelha backend/src/validation.js.
+function documentError(role, value) {
+  const d = onlyDigits(value);
+  if (!d) return role === "empresa" ? "Informe o CNPJ da empresa." : "Informe seu CPF ou CNPJ.";
+  if (role === "empresa") {
+    if (d.length === 11) return "Empresa só com CNPJ — esse número parece um CPF.";
+    if (d.length < 14) return `CNPJ incompleto: ${d.length} de 14 dígitos.`;
+    return isValidCNPJ(d) ? "" : "CNPJ inválido: confira os dígitos.";
+  }
+  if (d.length < 11) return `Documento incompleto: ${d.length} dígitos (CPF tem 11, CNPJ tem 14).`;
+  if (d.length === 11) return isValidCPF(d) ? "" : "CPF inválido: confira os dígitos.";
+  if (d.length < 14) return `CNPJ incompleto: ${d.length} de 14 dígitos.`;
+  return isValidCNPJ(d) ? "" : "CNPJ inválido: confira os dígitos.";
+}
+// Moeda brasileira digitada em centavos: "150000" -> "1.500,00". Sem float.
+function formatMoneyInput(v) {
+  const d = onlyDigits(v).replace(/^0+(?=\d)/, "").slice(0, 12);
+  if (!d) return "";
+  const cents = d.padStart(3, "0");
+  const intPart = cents.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${intPart},${cents.slice(-2)}`;
+}
+const parseMoneyToCents = (v) => {
+  const d = onlyDigits(v).replace(/^0+(?=\d)/, "");
+  return d ? Number(d.slice(0, 12)) : 0;
+};
+// Telefone BR progressivo: (11) 98765-4321 / (11) 3456-7890; aceita +55.
+function formatPhoneBR(v) {
+  let d = onlyDigits(v);
+  const intl = d.startsWith("55") && d.length > 11;
+  if (intl) d = d.slice(2);
+  d = d.slice(0, 11);
+  if (!d) return intl ? "+55 " : "";
+  let out = d.length <= 2 ? `(${d}` : `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  const rest = d.slice(2);
+  if (rest.length > 4) {
+    const cut = rest.length > 8 ? 5 : 4;
+    out = `(${d.slice(0, 2)}) ${rest.slice(0, cut)}-${rest.slice(cut)}`;
+  }
+  return (intl ? "+55 " : "") + out;
+}
+const isEmailInput = (v = "") => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v).trim());
+// Mesma regra do backend (strongPassword): não enfraquecer no cliente.
+const passwordError = (v = "") =>
+  v.length >= 10 && /[a-z]/.test(v) && /[A-Z]/.test(v) && /\d/.test(v)
+    ? "" : "Mínimo 10 caracteres, com maiúscula, minúscula e número.";
+// Tipo de chave Pix (espelha pixKeyType do backend). null = inválida.
+function pixKeyKind(input) {
+  const raw = String(input || "").trim();
+  if (!raw || raw.length > 140) return null;
+  if (isEmailInput(raw)) return "email";
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) return "aleatoria";
+  const digits = onlyDigits(raw);
+  if (digits.length === 11 && isValidCPF(digits)) return "cpf";
+  if (digits.length === 14 && isValidCNPJ(digits)) return "cnpj";
+  const phone = digits.startsWith("55") && digits.length >= 12 ? digits.slice(2) : digits;
+  if (/^[1-9][0-9]9[0-9]{8}$/.test(phone) || /^[1-9][0-9][2-5][0-9]{7}$/.test(phone)) return "telefone";
+  return null;
+}
+// Formata a chave enquanto digita sem quebrar e-mail/aleatória. Telefone só
+// quando é inequívoco (+55, parênteses ou celular que não é CPF válido);
+// CPF/CNPJ ganham a máscara do documento. Colar formatado funciona igual.
+function formatPixKeyInput(v) {
+  const raw = String(v || "");
+  if (raw.includes("@") || /[a-f]/i.test(raw.replace(/simulado/gi, ""))) return raw.trimStart();
+  const d = onlyDigits(raw);
+  if (!d) return raw.startsWith("+") ? "+" : "";
+  const looksPhone = raw.trimStart().startsWith("+") || raw.includes("(")
+    || (d.startsWith("55") && d.length > 11)
+    || (d.length === 11 && d[2] === "9" && !isValidCPF(d));
+  if (looksPhone) return formatPhoneBR(raw.trimStart().startsWith("+") && !d.startsWith("55") ? `55${d}` : d);
+  if (d.length <= 11) return formatCPF(d);
+  return formatCNPJ(d);
+}
+/* masks:end */
+
+// Aplica máscara preservando o cursor pela contagem de dígitos antes dele:
+// apagar no meio não joga o cursor para o fim.
+function applyMask(input, formatter) {
+  const caret = input.selectionStart ?? input.value.length;
+  const digitsBefore = onlyDigits(input.value.slice(0, caret)).length;
+  input.value = formatter(input.value);
+  let pos = 0, seen = 0;
+  while (pos < input.value.length && seen < digitsBefore) {
+    if (/\d/.test(input.value[pos])) seen++;
+    pos++;
+  }
+  try { input.setSelectionRange(pos, pos); } catch { /* input sem seleção */ }
+}
+// Erro inline curto embaixo do campo, acessível (aria-invalid/describedby).
+function setFieldError(input, message) {
+  if (!input) return false;
+  let err = document.getElementById(`${input.id}Error`);
+  if (!err) {
+    err = document.createElement("p");
+    err.id = `${input.id}Error`;
+    err.className = "field-error";
+    err.setAttribute("role", "alert");
+    (input.closest(".password-wrap") || input).after(err);
+  }
+  err.textContent = message || "";
+  err.hidden = !message;
+  input.setAttribute("aria-invalid", message ? "true" : "false");
+  if (message) input.setAttribute("aria-describedby", err.id);
+  else input.removeAttribute("aria-describedby");
+  return !message;
+}
+// Valida ao sair do campo e limpa o erro ao corrigir; devolve o validador.
+function bindValidation(input, validate) {
+  if (!input) return () => true;
+  const run = () => setFieldError(input, validate(input.value));
+  input.addEventListener("blur", run);
+  input.addEventListener("input", () => { if (input.getAttribute("aria-invalid") === "true") run(); });
+  return run;
+}
+// Valida todos e foca o primeiro inválido. validators: [fn, ...]
+function validateAll(validators) {
+  let firstBad = null;
+  for (const [input, validate] of validators) {
+    if (!setFieldError(input, validate(input.value)) && !firstBad) firstBad = input;
+  }
+  if (firstBad) { firstBad.focus(); firstBad.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  return !firstBad;
+}
 const statusLabel = (st) => STATUS[st] || String(st || "").replaceAll("_", " ");
 const emptyState = (icon, title, text) => `<div class="card empty"><span class="eic" aria-hidden="true">${icon}</span><h3>${title}</h3><p>${text}</p></div>`;
 const starsHtml = (n) => `<span class="rating" aria-label="${n} de 5 estrelas">${"★".repeat(n)}${"☆".repeat(5 - n)}</span>`;
@@ -1161,12 +1338,19 @@ function viewAuth() {
           <button data-role="empresa" class="${authRole === "empresa" ? "active" : ""}">Empresa (CNPJ)</button>
           <button data-role="freelancer" class="${authRole === "freelancer" ? "active" : ""}">Freelancer (CPF/CNPJ)</button>
         </div>
-        <label for="fName">Nome completo ou razão social</label><input id="fName" autocomplete="name" />
+        <label for="fName">Nome completo ou razão social</label>
+        <input id="fName" autocomplete="name" value="${esc(authDraft.name)}" />
         <label for="fDoc">${authRole === "empresa" ? "CNPJ" : "CPF ou CNPJ"}</label>
-        <input id="fDoc" inputmode="numeric" placeholder="${authRole === "empresa" ? "00.000.000/0001-00" : "000.000.000-00 ou CNPJ"}" />` : ""}
-      <label for="fEmail">E-mail</label><input id="fEmail" type="email" autocomplete="email" />
-      <label for="fPassword">Senha</label><input id="fPassword" type="password" autocomplete="${authMode === "login" ? "current-password" : "new-password"}" />
-      ${authMode === "register" ? `<p class="muted" style="font-size:13px">Mínimo 10 caracteres, com maiúscula, minúscula e número.</p>` : ""}
+        <input id="fDoc" inputmode="numeric" autocomplete="off" maxlength="${authRole === "empresa" ? 18 : 18}"
+          placeholder="${authRole === "empresa" ? "00.000.000/0000-00" : "000.000.000-00"}" value="${esc(authDraft.document)}" />` : ""}
+      <label for="fEmail">E-mail</label>
+      <input id="fEmail" type="email" inputmode="email" autocomplete="email" placeholder="voce@exemplo.com" value="${esc(authDraft.email)}" />
+      <label for="fPassword">Senha</label>
+      <span class="password-wrap">
+        <input id="fPassword" type="password" autocomplete="${authMode === "login" ? "current-password" : "new-password"}" />
+        <button type="button" class="ghost pw-toggle" id="pwToggle" aria-label="Mostrar senha" aria-pressed="false">Mostrar</button>
+      </span>
+      ${authMode === "register" ? `<p class="muted small pw-hint">Mínimo 10 caracteres, com maiúscula, minúscula e número.</p>` : ""}
       <div class="row" style="margin-top:16px">
         <button id="authBtn" style="flex:1">${authMode === "login" ? "Entrar" : "Cadastrar e entrar"}</button>
       </div>
@@ -1178,19 +1362,50 @@ function viewAuth() {
       </div>
     </div>
   </section>`;
-  app.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { authMode = b.dataset.mode; render(); });
-  app.querySelectorAll("[data-role]").forEach((b) => b.onclick = () => { authRole = b.dataset.role; render(); });
+  const captureDraft = () => {
+    authDraft.name = document.getElementById("fName")?.value ?? authDraft.name;
+    authDraft.document = document.getElementById("fDoc")?.value ?? authDraft.document;
+    authDraft.email = document.getElementById("fEmail")?.value ?? authDraft.email;
+  };
+  app.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { captureDraft(); authMode = b.dataset.mode; render(); });
+  app.querySelectorAll("[data-role]").forEach((b) => b.onclick = () => { captureDraft(); authRole = b.dataset.role; authDraft.document = formatDocument(authDraft.document, authRole); render(); });
   app.querySelectorAll("[data-demo]").forEach((b) => b.onclick = async () => {
     try { session = await post("/api/auth/login", { email: b.dataset.demo, password: "Demo@12345" }); saveSession(); }
     catch (e) { toast(e.message); }
   });
+  const docEl = document.getElementById("fDoc");
+  docEl?.addEventListener("input", () => applyMask(docEl, (v) => formatDocument(v, authRole)));
+  const validators = [];
+  if (authMode === "register") {
+    validators.push([document.getElementById("fName"),
+      (v) => v.trim().length >= 3 ? "" : "Informe o nome completo ou razão social."]);
+    validators.push([docEl, (v) => documentError(authRole, v)]);
+  }
+  validators.push([document.getElementById("fEmail"),
+    (v) => isEmailInput(v) ? "" : "E-mail inválido. Ex.: voce@exemplo.com"]);
+  validators.push([document.getElementById("fPassword"),
+    (v) => authMode === "login" ? (v ? "" : "Informe a senha.") : passwordError(v)]);
+  validators.forEach(([input, validate]) => bindValidation(input, validate));
+  document.getElementById("pwToggle").onclick = (e) => {
+    const pw = document.getElementById("fPassword");
+    const show = pw.type === "password";
+    pw.type = show ? "text" : "password";
+    e.currentTarget.textContent = show ? "Ocultar" : "Mostrar";
+    e.currentTarget.setAttribute("aria-pressed", String(show));
+    e.currentTarget.setAttribute("aria-label", show ? "Ocultar senha" : "Mostrar senha");
+    pw.focus();
+  };
+  app.querySelectorAll("#fEmail, #fPassword, #fName, #fDoc").forEach((input) =>
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("authBtn").click(); }));
   document.getElementById("authBtn").onclick = async () => {
+    if (!validateAll(validators)) return;
     try {
-      const email = document.getElementById("fEmail").value;
+      const email = document.getElementById("fEmail").value.trim();
       const password = document.getElementById("fPassword").value;
       session = authMode === "login"
         ? await post("/api/auth/login", { email, password })
-        : await post("/api/auth/register", { role: authRole, name: document.getElementById("fName").value, document: document.getElementById("fDoc").value, email, password });
+        : await post("/api/auth/register", { role: authRole, name: document.getElementById("fName").value.trim(),
+            document: onlyDigits(docEl.value), email, password });
       saveSession();
     } catch (e) { toast(e.message); }
   };
@@ -1290,9 +1505,9 @@ async function panelVagas(panel, role) {
       <div><label for="fLocation">Local</label>
         <select id="fLocation"><option value="">Todos</option></select></div>
       <div><label for="fMin">Diária mín. (R$)</label>
-        <input id="fMin" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${esc(f.min)}" /></div>
+        <input id="fMin" inputmode="numeric" autocomplete="off" placeholder="0,00" value="${esc(f.min)}" /></div>
       <div><label for="fMax">Diária máx. (R$)</label>
-        <input id="fMax" type="number" min="0" step="1" inputmode="numeric" placeholder="Sem teto" value="${esc(f.max)}" /></div>
+        <input id="fMax" inputmode="numeric" autocomplete="off" placeholder="Sem teto" value="${esc(f.max)}" /></div>
       <div><label for="fSort">Ordenar</label>
         <select id="fSort">
           <option value="recent" ${f.sort === "recent" ? "selected" : ""}>Mais recentes</option>
@@ -1316,8 +1531,8 @@ async function panelVagas(panel, role) {
     if (f.q) chips.push(["q", `“${f.q}”`]);
     if (f.category) chips.push(["category", f.category]);
     if (f.location) chips.push(["location", f.location]);
-    if (f.min) chips.push(["min", `a partir de R$ ${f.min}`]);
-    if (f.max) chips.push(["max", `até R$ ${f.max}`]);
+    if (f.min) chips.push(["min", `a partir de ${money(parseMoneyToCents(f.min))}`]);
+    if (f.max) chips.push(["max", `até ${money(parseMoneyToCents(f.max))}`]);
     if (f.sort !== "recent") chips.push(["sort", f.sort === "daily_desc" ? "Maior diária" : "Menor diária"]);
     document.getElementById("activeFilters").innerHTML = chips
       .map(([key, label]) => `<button class="chip" data-clear="${key}" aria-label="Remover filtro ${esc(label)}">${esc(label)} ✕</button>`).join("");
@@ -1345,9 +1560,12 @@ async function panelVagas(panel, role) {
     if (f.q) params.set("q", f.q);
     if (f.category) params.set("category", f.category);
     if (f.location) params.set("location", f.location);
-    const min = Number(f.min), max = Number(f.max);
-    if (f.min && min >= 0) params.set("minDailyCents", String(Math.round(min * 100)));
-    if (f.max && max >= 0) params.set("maxDailyCents", String(Math.round(max * 100)));
+    const minCents = parseMoneyToCents(f.min), maxCents = parseMoneyToCents(f.max);
+    const rangeError = f.min && f.max && minCents > maxCents ? "A diária mínima não pode passar da máxima." : "";
+    setFieldError(document.getElementById("fMax"), rangeError);
+    if (rangeError) { document.getElementById("jobCount").textContent = rangeError; renderChips(); return; }
+    if (f.min) params.set("minDailyCents", String(minCents));
+    if (f.max) params.set("maxDailyCents", String(maxCents));
     if (f.sort !== "recent") params.set("sort", f.sort);
     try {
       const data = await api(`/api/jobs?${params}`);
@@ -1372,8 +1590,15 @@ async function panelVagas(panel, role) {
   document.getElementById("fCategory").addEventListener("change", (e) => { f.category = e.target.value; loadJobs(); });
   document.getElementById("fLocation").addEventListener("change", (e) => { f.location = e.target.value; loadJobs(); });
   document.getElementById("fSort").addEventListener("change", (e) => { f.sort = e.target.value; loadJobs(); });
-  document.getElementById("fMin").addEventListener("input", (e) => { f.min = e.target.value; debounced(); });
-  document.getElementById("fMax").addEventListener("input", (e) => { f.max = e.target.value; debounced(); });
+  for (const [id, key] of [["fMin", "min"], ["fMax", "max"]]) {
+    const el = document.getElementById(id);
+    el.addEventListener("input", () => { applyMask(el, formatMoneyInput); f[key] = el.value; debounced(); });
+    el.addEventListener("blur", () => {
+      const minCents = parseMoneyToCents(f.min), maxCents = parseMoneyToCents(f.max);
+      setFieldError(document.getElementById("fMax"),
+        f.min && f.max && minCents > maxCents ? "A diária mínima não pode passar da máxima." : "");
+    });
+  }
   document.getElementById("clearFilters").onclick = clearAll;
   document.getElementById("filtersToggle").onclick = (e) => {
     f.open = !f.open;
@@ -1439,23 +1664,33 @@ async function panelPublicar(panel) {
     <label for="jTitle">Título</label><input id="jTitle" placeholder="Ex.: Instalação de ar-condicionado" />
     <label for="jCategory">Categoria</label><input id="jCategory" placeholder="Ex.: Manutenção" />
     <label for="jLocation">Local</label><input id="jLocation" placeholder="Ex.: São Paulo/SP — presencial" />
-    <label for="jBudget">Diária do freelancer (R$)</label><input id="jBudget" type="number" min="1" step="0.01" placeholder="100,00" />
+    <label for="jBudget">Diária do freelancer (R$)</label><input id="jBudget" inputmode="numeric" autocomplete="off" placeholder="100,00" />
     <p id="feeBreakdown" class="muted" aria-live="polite">Informe a diária para ver a quebra: diária + taxa de 10% = total retido.</p>
     <label for="jDesc">Descrição</label><textarea id="jDesc" placeholder="Escopo, prazo e requisitos. Lembrete: check-in por QR na chegada."></textarea>
     <button id="publishBtn" style="margin-top:16px">Continuar para o pagamento simulado</button></div>`;
+  const budgetEl = document.getElementById("jBudget");
   const updateBreakdown = () => {
-    const daily = Math.round(Number(document.getElementById("jBudget").value) * 100);
+    const daily = parseMoneyToCents(budgetEl.value);
     const el = document.getElementById("feeBreakdown");
     if (!daily || daily <= 0) { el.textContent = "Informe a diária para ver a quebra: diária + taxa de 10% = total retido."; return; }
     const fee = feeOf(daily), total = daily + fee, applied = Math.min(credit, total);
     el.innerHTML = `${breakdown(daily, fee, total)}${applied ? `<br/>Crédito aplicado: <strong>${money(applied)}</strong> · você paga agora (simulado): <strong>${money(total - applied)}</strong>` : ""}`;
   };
-  document.getElementById("jBudget").addEventListener("input", updateBreakdown);
+  budgetEl.addEventListener("input", () => { applyMask(budgetEl, formatMoneyInput); updateBreakdown(); });
+  const publishValidators = [
+    [document.getElementById("jTitle"), (v) => v.trim() ? "" : "Informe o título da vaga."],
+    [document.getElementById("jCategory"), (v) => v.trim() ? "" : "Informe a categoria."],
+    [document.getElementById("jLocation"), (v) => v.trim() ? "" : "Informe o local."],
+    [budgetEl, (v) => parseMoneyToCents(v) > 0 ? "" : "Informe uma diária maior que zero."],
+    [document.getElementById("jDesc"), (v) => v.trim() ? "" : "Descreva o serviço."],
+  ];
+  publishValidators.forEach(([input, validate]) => bindValidation(input, validate));
   document.getElementById("publishBtn").onclick = async () => {
+    if (!validateAll(publishValidators)) return;
     try {
       const { job } = await post("/api/jobs", {
-        title: jTitle.value, category: jCategory.value, location: jLocation.value,
-        description: jDesc.value, budgetCents: Math.round(Number(jBudget.value) * 100),
+        title: jTitle.value.trim(), category: jCategory.value.trim(), location: jLocation.value.trim(),
+        description: jDesc.value.trim(), budgetCents: parseMoneyToCents(budgetEl.value),
       });
       // A vaga nasce aguardando pagamento: nada é cobrado/publicado ainda.
       panelPagamento(panel, job);
@@ -1725,9 +1960,10 @@ async function panelCarteira(panel, role) {
       <h3 id="withdrawTitle">Sacar saldo</h3>
       <p class="muted small">Saque <strong>simulado</strong>. Em produção, a chave Pix precisa ser do titular verificado (KYC).</p>
       <label for="wAmount">Valor (R$)</label>
-      <input id="wAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0,00" ${b.availableCents ? "" : "disabled"} />
+      <input id="wAmount" inputmode="numeric" autocomplete="off" placeholder="0,00" ${b.availableCents ? "" : "disabled"} />
       <label for="wPix">Chave Pix</label>
       <input id="wPix" autocomplete="off" placeholder="E-mail, telefone, CPF/CNPJ ou aleatória" ${b.availableCents ? "" : "disabled"} />
+      <p class="muted small">Telefone com DDD, ex.: (11) 98765-4321. A chave precisa ser sua.</p>
       <p class="muted small" id="wSummary" aria-live="polite">${b.availableCents ? `Disponível: ${money(b.availableCents)}.` : "Sem saldo disponível para saque."}</p>
       <button id="withdrawBtn" ${b.availableCents ? "" : "disabled"}>Confirmar saque simulado</button>
     </section>
@@ -1760,19 +1996,28 @@ async function panelCarteira(panel, role) {
   const pixEl = document.getElementById("wPix");
   const summary = document.getElementById("wSummary");
   const updateSummary = () => {
-    const cents = Math.round(Number(amountEl.value) * 100);
+    const cents = parseMoneyToCents(amountEl.value);
     summary.textContent = cents > 0
       ? `Você saca ${money(cents)} (simulado)${pixEl.value.trim() ? ` para a chave informada` : ""}. Restam ${money(Math.max(0, b.availableCents - cents))}.`
       : `Disponível: ${money(b.availableCents)}.`;
   };
-  amountEl?.addEventListener("input", updateSummary);
-  pixEl?.addEventListener("input", updateSummary);
+  amountEl?.addEventListener("input", () => { applyMask(amountEl, formatMoneyInput); updateSummary(); });
+  pixEl?.addEventListener("input", () => { applyMask(pixEl, formatPixKeyInput); updateSummary(); });
+  const withdrawValidators = [
+    [amountEl, (v) => {
+      const cents = parseMoneyToCents(v);
+      if (!cents) return "Informe um valor maior que zero.";
+      if (cents > b.availableCents) return `Acima do saldo disponível (${money(b.availableCents)}).`;
+      return "";
+    }],
+    [pixEl, (v) => !v.trim() ? "Informe a chave Pix."
+      : pixKeyKind(v) ? "" : "Chave Pix inválida. Use e-mail, telefone com DDD, CPF/CNPJ ou chave aleatória."],
+  ];
+  withdrawValidators.forEach(([input, validate]) => bindValidation(input, validate));
   document.getElementById("withdrawBtn")?.addEventListener("click", async () => {
-    const amountCents = Math.round(Number(amountEl.value) * 100);
+    if (!validateAll(withdrawValidators)) return;
+    const amountCents = parseMoneyToCents(amountEl.value);
     const pixKey = pixEl.value.trim();
-    if (!amountCents || amountCents <= 0) return toast("Informe um valor maior que zero.");
-    if (amountCents > b.availableCents) return toast("Valor acima do saldo disponível.");
-    if (!pixKey) return toast("Informe a chave Pix.");
     if (!confirm(`Confirmar saque simulado de ${money(amountCents)}?\nNenhum Pix real será enviado.`)) return;
     try {
       await post("/api/wallet/withdraw", { amountCents, pixKey });
