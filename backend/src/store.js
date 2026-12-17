@@ -10,6 +10,7 @@ export const db = {
   contracts: new Map(),
   payments: new Map(),
   credits: [],            // créditos da empresa (taxa de cancelamentos, simulado)
+  withdrawals: [],        // saques SIMULADOS da carteira (sem Pix real)
   messages: [],
   reviews: [],            // avaliações pós-conclusão (1 por parte por contrato)
   readNotifications: new Map(), // userId -> Set de ids de notificações lidas

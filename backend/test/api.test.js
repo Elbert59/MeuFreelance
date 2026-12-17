@@ -570,4 +570,67 @@ test("crédito cobre 100% do total: pagamento simulado de R$ 0,00 publica a vaga
   assert.equal(after.data.totals.heldCents, before.data.totals.heldCents + 11000);
 });
 
+test("carteira do freelancer: diária liberada vira saldo e saque simulado reduz", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const before = await call("/api/wallet", { token: freelancer.token });
+  assert.equal(before.status, 200);
+  assert.equal(before.data.simulated, true);
+
+  const { contract } = await acceptedContract(empresa, freelancer, 10000, "Carteira freelancer");
+  const qr = await call(`/api/contracts/${contract.id}/checkin-token`, { method: "POST", token: empresa.token });
+  await call("/api/checkin", { method: "POST", token: freelancer.token, body: { token: qr.data.token } });
+  await call(`/api/contracts/${contract.id}/complete`, { method: "POST", token: empresa.token });
+
+  const after = await call("/api/wallet", { token: freelancer.token });
+  // Diária integral (R$ 100) disponível; taxa de 10% não sai do freelancer.
+  assert.equal(after.data.balances.availableCents, before.data.balances.availableCents + 10000);
+  assert.ok(after.data.transactions.some((t) => t.type === "diaria_liberada" && t.amountCents === 10000));
+
+  // Saques inválidos: valor zero, chave inválida e acima do saldo.
+  assert.equal((await call("/api/wallet/withdraw", { method: "POST", token: freelancer.token,
+    body: { amountCents: 0, pixKey: "freelancer@demo.com" } })).status, 400);
+  assert.equal((await call("/api/wallet/withdraw", { method: "POST", token: freelancer.token,
+    body: { amountCents: 100, pixKey: "nao-e-chave" } })).status, 400);
+  assert.equal((await call("/api/wallet/withdraw", { method: "POST", token: freelancer.token,
+    body: { amountCents: after.data.balances.availableCents + 1, pixKey: "freelancer@demo.com" } })).status, 409);
+
+  const withdrawn = await call("/api/wallet/withdraw", { method: "POST", token: freelancer.token,
+    body: { amountCents: 4000, pixKey: "freelancer@demo.com" } });
+  assert.equal(withdrawn.status, 201);
+  assert.equal(withdrawn.data.withdrawal.status, "concluido_simulado");
+  assert.equal(withdrawn.data.withdrawal.pixKeyType, "email");
+  assert.ok(!JSON.stringify(withdrawn.data.withdrawal).includes("freelancer@demo.com")); // chave mascarada
+  assert.equal(withdrawn.data.wallet.balances.availableCents, after.data.balances.availableCents - 4000);
+  assert.ok(withdrawn.data.wallet.transactions.some((t) => t.type === "saque" && t.amountCents === -4000));
+});
+
+test("carteira da empresa: estorno vira disponível, crédito não é sacável, RBAC", async () => {
+  const empresa = await login("empresa@demo.com");
+  const before = await call("/api/wallet", { token: empresa.token });
+
+  const job = await createPublishedJob(empresa, { title: "Carteira empresa", category: "Teste", location: "SP", description: "Teste", budgetCents: 10000 });
+  const held = await call("/api/wallet", { token: empresa.token });
+  assert.ok(held.data.balances.heldCents >= before.data.balances.heldCents + 11000 - (job.data.job.creditAppliedCents || 0));
+
+  await call(`/api/jobs/${job.data.job.id}/cancel`, { method: "POST", token: empresa.token });
+  const after = await call("/api/wallet", { token: empresa.token });
+  // Estorno do valor cobrado entra no disponível; crédito restaurado fica separado.
+  assert.equal(after.data.balances.availableCents,
+    before.data.balances.availableCents + job.data.job.chargedCents);
+  assert.ok(after.data.transactions.some((t) => t.type === "estorno"));
+
+  // Terceiro sem saldo não saca do saldo alheio e não vê o extrato dos outros.
+  const terceiro = await call("/api/auth/register", { method: "POST",
+    body: { role: "freelancer", name: "Terceiro Carteira", email: "terceiro.carteira@teste.com", password: "SenhaForte123", document: "39053344705" } });
+  assert.equal(terceiro.status, 201);
+  const walletTerceiro = await call("/api/wallet", { token: terceiro.data.token });
+  assert.equal(walletTerceiro.data.balances.availableCents, 0);
+  assert.equal(walletTerceiro.data.transactions.length, 0);
+  assert.equal((await call("/api/wallet/withdraw", { method: "POST", token: terceiro.data.token,
+    body: { amountCents: 100, pixKey: "terceiro@teste.com" } })).status, 409);
+  assert.equal((await call("/api/wallet")).status, 401);
+});
+
+
 test.after(() => server.close());

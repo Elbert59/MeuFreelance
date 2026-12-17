@@ -39,18 +39,17 @@ const STATUS = { aguardando_pagamento: "Aguardando pagamento (simulado)", aberta
 // Quebra diária + taxa de 10% (só da empresa) = total. Diária integral do freelancer.
 const feeOf = (dailyCents) => Math.round(dailyCents * 0.10);
 const breakdown = (dailyCents, feeCents, totalCents) =>
-  `Diária <strong>${money(dailyCents)}</strong> + taxa Meu Free (10%, só da empresa) <strong>${money(feeCents ?? feeOf(dailyCents))}</strong> = total <strong>${money(totalCents ?? dailyCents + feeOf(dailyCents))}</strong>`;
-const rulesHtml = `<div class="card"><h3>💰 Taxa, estorno e prazos — regras claras</h3>
+  `Diária <strong>${money(dailyCents)}</strong> · taxa 10% <strong>${money(feeCents ?? feeOf(dailyCents))}</strong> · total <strong>${money(totalCents ?? dailyCents + feeOf(dailyCents))}</strong>`;
+const rulesHtml = `<div class="card rules"><h3>Taxa, estorno e prazos</h3>
   <dl class="kv">
-    <dt>Taxa da plataforma</dt><dd>10% sobre a diária, paga <strong>só pela empresa</strong>. Ex.: diária de R$ 100,00 → taxa de R$ 10,00 → empresa paga R$ 110,00 e o freelancer recebe os R$ 100,00 integrais.</dd>
-    <dt>Pagamento simulado antes de publicar</dt><dd>Ao criar a vaga, a empresa confirma o <strong>pagamento simulado</strong> (diária + taxa de 10% − crédito, se houver) numa tela de Pix simulado. Só depois de confirmar a vaga é publicada e o total fica retido em escrow simulado. Cancelar antes de pagar não cobra nada e o crédito reservado volta. A taxa só é capturada quando um freelancer é aceito.</dd>
-    <dt>Vaga não preenchida</dt><dd>A empresa pode cancelar a vaga aberta e recebe <strong>estorno de 100%</strong> (diária + taxa).</dd>
-    <dt>Cancelamento antes do check-in</dt><dd>Diária estornada 100% para a empresa e a taxa vira <strong>crédito</strong> para a próxima vaga.</dd>
-    <dt>Falta do freelancer</dt><dd>Empresa registra a falta: diária estornada, taxa em crédito e a falta fica no histórico do freelancer.</dd>
-    <dt>Conclusão</dt><dd>O freelancer marca o serviço como concluído e a empresa tem <strong>48 horas</strong> para confirmar ou contestar. Sem resposta, a diária é liberada automaticamente (Pix simulado).</dd>
-    <dt>Contestação</dt><dd>Dentro das 48h, a empresa pode contestar com motivo: o pagamento fica congelado, o freelancer responde e as saídas são retirar a contestação (libera) ou o freelancer aceitar o estorno.</dd>
+    <dt>Taxa</dt><dd><strong>10% só da empresa.</strong> Diária de R$ 100 → empresa paga R$ 110; freelancer recebe R$ 100.</dd>
+    <dt>Publicar</dt><dd>Confirme o <strong>pagamento simulado</strong> para publicar. Cancelar antes: <strong>sem cobrança</strong>.</dd>
+    <dt>Não preencheu</dt><dd>Cancelar a vaga aberta: <strong>estorno de 100%</strong>.</dd>
+    <dt>Cancelou / faltou</dt><dd>Antes do check-in: diária estornada; taxa vira <strong>crédito</strong> na próxima vaga.</dd>
+    <dt>Conclusão</dt><dd>Empresa confirma ou contesta em <strong>48h</strong>. Sem resposta, libera automático.</dd>
+    <dt>Carteira</dt><dd>Saldo disponível pode ser sacado (simulado). Crédito de taxa só abate vagas.</dd>
   </dl>
-  <p class="muted small">Valores simulados neste protótipo — nenhum Pix real é feito. Em produção, o split diária/taxa é feito por PSP licenciado.</p></div>`;
+  <p class="muted small">Protótipo: nenhum Pix real. Em produção, PSP licenciado faz o split diária/taxa.</p></div>`;
 const statusLabel = (st) => STATUS[st] || String(st || "").replaceAll("_", " ");
 const emptyState = (icon, title, text) => `<div class="card empty"><span class="eic" aria-hidden="true">${icon}</span><h3>${title}</h3><p>${text}</p></div>`;
 const starsHtml = (n) => `<span class="rating" aria-label="${n} de 5 estrelas">${"★".repeat(n)}${"☆".repeat(5 - n)}</span>`;
@@ -85,35 +84,24 @@ function renderNav() {
 function viewAuth() {
   app.innerHTML = `
   <section class="hero">
-    <div>
-      <span class="badge">Pagamento retido até a entrega · Check-in por QR</span> <span class="badge teal">Taxa de 10% só da empresa · diária integral do freelancer</span>
-      <h1>Contrate freelancers com <span class="grad">segurança</span>, do anúncio ao pagamento.</h1>
-      <p class="muted">A empresa cria a vaga e confirma o <strong>pagamento simulado</strong> da diária + <strong>taxa de 10%</strong> (ex.: diária de R$ 100,00 + taxa de R$ 10,00 = R$ 110,00) antes de publicar; só então o total fica retido em escrow simulado e o freelancer recebe a diária integral. Vaga não preenchida pode ser cancelada com <strong>estorno de 100%</strong>.
-      Na chegada, o freelancer escaneia um <strong>QR code de uso único, válido por 5 minutos</strong>,
-      vinculado ao contrato dele — isso reduz fraude de presença e de identidade.</p>
+    <div class="hero-copy">
+      <span class="badge teal">Taxa de 10% só da empresa</span>
+      <h1>Contrate freelancers com <span class="grad">segurança</span>.</h1>
+      <p class="lead">Diária integral para o freelancer. Pagamento retido até a entrega e check-in por QR.</p>
+      <div class="chips" aria-label="Resumo">
+        <span>💰 Diária R$ 100 → empresa paga R$ 110</span>
+        <span>↩️ Não preencheu: estorno de 100%</span>
+        <span>📷 QR de uso único · 5 min</span>
+      </div>
       <div class="steps" aria-label="Como funciona">
-        <div class="step"><b>1</b><strong>Publique ou candidate-se</strong><br/><span class="muted small">Empresa com CNPJ; freelancer com CPF ou CNPJ.</span></div>
-        <div class="step"><b>2</b><strong>Pague (simulado) e publique</strong><br/><span class="muted small">Pagamento simulado de diária + taxa de 10% (só da empresa); total retido em escrow simulado até a entrega.</span></div>
-        <div class="step"><b>3</b><strong>Check-in por código</strong><br/><span class="muted small">Código MF- de uso único, válido por 5 minutos.</span></div>
-        <div class="step"><b>4</b><strong>Conclua e avalie</strong><br/><span class="muted small">Empresa confirma em até 48h (ou libera automático) e os dois se avaliam.</span></div>
+        <div class="step"><b>1</b><strong>Publique</strong><span>Empresa com CNPJ.</span></div>
+        <div class="step"><b>2</b><strong>Pague e publique</strong><span>Pagamento simulado retido.</span></div>
+        <div class="step"><b>3</b><strong>Check-in</strong><span>Código MF- na chegada.</span></div>
+        <div class="step"><b>4</b><strong>Receba</strong><span>Confirmação em até 48h.</span></div>
       </div>
-      <div class="card" style="margin-top:16px">
-        <h3>Segurança: o que é demonstração e o que é projeto completo</h3>
-        ${DEMO ? `<p class="muted" style="margin:0 0 6px"><strong>Nesta demonstração:</strong> os dados ficam só neste navegador
-        (localStorage), o pagamento é um escrow <strong>simulado</strong> e as contas são de teste — <strong>não use dados reais</strong>.
-        Valem aqui as regras do produto: empresa só com CNPJ, freelancer com CPF ou CNPJ (dígitos verificadores
-        validados), documento mascarado e código de check-in MF- de uso único, válido por 5 minutos.</p>
-        <p class="muted" style="margin:0"><strong>No projeto completo</strong> (frontend e backend separados, fora desta página):
-        senhas com hash scrypt + salt, token assinado com expiração, rate-limit no login, QR assinado anti-replay
-        e trilha de auditoria. Produção ainda exige KYC, 2FA, Pix via PSP licenciado e LGPD.</p>`
-        : `<p class="muted" style="margin:0 0 6px"><strong>Neste protótipo</strong> (frontend e backend separados):
-        senhas com hash scrypt + salt, token assinado com expiração, rate-limit no login, QR assinado anti-replay,
-        documento mascarado e trilha de auditoria. Empresa só com CNPJ; freelancer com CPF ou CNPJ.</p>
-        <p class="muted" style="margin:0">Ainda <strong>não é produção</strong>: dados em memória no servidor,
-        pagamento em escrow <strong>simulado</strong> e contas de teste — <strong>não use dados reais</strong>.
-        Produção exige KYC, 2FA, Pix via PSP licenciado e LGPD.</p>`}
-      </div>
-      <div style="margin-top:16px">${rulesHtml}</div>
+      <p class="muted small hero-note">${DEMO
+        ? "<strong>Demonstração:</strong> dados só neste navegador, escrow simulado. Não use dados reais."
+        : "<strong>Protótipo:</strong> escrow simulado e dados em memória. Não use dados reais."}</p>
     </div>
     <div class="card">
       <div class="seg" role="tablist">
@@ -164,14 +152,14 @@ function saveSession() { localStorage.setItem("session", JSON.stringify(session)
 
 /* ---------------- Dashboards ---------------- */
 const TABS = {
-  empresa: [["inicio", "Visão geral"], ["vagas", "Minhas vagas"], ["publicar", "Publicar vaga"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos e QR"], ["pagamentos", "Financeiro"], ["mensagens", "Mensagens"], ["notificacoes", "Notificações"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras e taxa"]],
-  freelancer: [["inicio", "Visão geral"], ["vagas", "Vagas disponíveis"], ["candidaturas", "Minhas candidaturas"], ["contratos", "Contratos e check-in"], ["pagamentos", "Financeiro"], ["mensagens", "Mensagens"], ["notificacoes", "Notificações"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras e taxa"]],
+  empresa: [["inicio", "Início"], ["vagas", "Minhas vagas"], ["publicar", "Publicar"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos"], ["carteira", "Carteira"], ["mensagens", "Mensagens"], ["notificacoes", "Avisos"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras"]],
+  freelancer: [["inicio", "Início"], ["vagas", "Vagas"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos"], ["carteira", "Carteira"], ["mensagens", "Mensagens"], ["notificacoes", "Avisos"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras"]],
 };
-const BOTTOM = [["inicio", "🏠", "Início"], ["vagas", "💼", "Vagas"], ["contratos", "📷", "Contratos"], ["mensagens", "💬", "Mensagens"], ["perfil", "👤", "Perfil"]];
+const BOTTOM = [["inicio", "🏠", "Início"], ["vagas", "💼", "Vagas"], ["contratos", "📷", "Contratos"], ["carteira", "👛", "Carteira"], ["perfil", "👤", "Perfil"]];
 async function viewDashboard() {
   const role = session.user.role;
   app.innerHTML = `<div class="dashhead"><span class="avatar big" aria-hidden="true">${esc(initials(session.user.name))}</span>
-    <div><h1>${role === "empresa" ? "Dashboard da empresa" : "Área do freelancer"}</h1>
+    <div><h1>${role === "empresa" ? "Empresa" : "Freelancer"}</h1>
     <p class="muted" style="margin:4px 0 0">${esc(session.user.name)} · ${esc(session.user.documentType || "Documento")} ${esc(session.user.documentMasked || "")}</p></div></div>
     <nav class="tabs" aria-label="Seções">${TABS[role].map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}" ${tab === id ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>
     <section id="panel"><p class="muted">Carregando…</p></section>
@@ -185,44 +173,43 @@ async function viewDashboard() {
     if (tab === "publicar") return panelPublicar(panel);
     if (tab === "candidaturas") return panelCandidaturas(panel, role);
     if (tab === "contratos") return panelContratos(panel, role);
-    if (tab === "pagamentos") return panelPagamentos(panel, role);
+    if (tab === "carteira" || tab === "pagamentos") return panelCarteira(panel, role);
     if (tab === "mensagens") return panelMensagens(panel);
     if (tab === "notificacoes") return panelNotificacoes(panel);
     if (tab === "avaliacoes") return panelAvaliacoes(panel);
     if (tab === "perfil") return panelPerfil(panel, role);
-    if (tab === "regras") { panel.innerHTML = `<h2>Regras e taxa</h2>${rulesHtml}`; return; }
+    if (tab === "regras") { panel.innerHTML = `<h2>Regras</h2>${rulesHtml}`; return; }
   } catch (e) { panel.innerHTML = `<div class="card">${esc(e.message)}</div>`; }
 }
 
 async function panelInicio(panel, role) {
-  const [d, notif] = await Promise.all([api("/api/dashboard"), api("/api/notifications").catch(() => ({ notifications: [] }))]);
+  const [d, notif, wallet] = await Promise.all([
+    api("/api/dashboard"),
+    api("/api/notifications").catch(() => ({ notifications: [] })),
+    api("/api/wallet").catch(() => null),
+  ]);
+  const available = wallet?.balances?.availableCents || 0;
   panel.innerHTML = `<div class="stats">
-    <div class="card stat"><span class="muted">${role === "empresa" ? "Vagas abertas" : "Vagas disponíveis"}</span><b>${d.openJobs}</b></div>
-    <div class="card stat"><span class="muted">Candidaturas</span><b>${d.applications}</b></div>
+    <div class="card stat"><span class="muted">👛 Disponível p/ saque</span><b>${money(available)}</b></div>
+    <div class="card stat"><span class="muted">🔒 Retido (simulado)</span><b>${money(d.paymentsHeldCents)}</b></div>
+    <div class="card stat"><span class="muted">${role === "empresa" ? "Vagas abertas" : "Vagas"}</span><b>${d.openJobs}</b></div>
     <div class="card stat"><span class="muted">Contratos ativos</span><b>${d.activeContracts}</b></div>
-    <div class="card stat"><span class="muted">Retido em escrow (simulado)</span><b>${money(d.paymentsHeldCents)}</b></div>
-    <div class="card stat"><span class="muted">Mensagens não lidas</span><b>${d.messages}</b></div></div>
-    ${role === "empresa" && d.pendingPayments ? `<div class="card" style="border-color:#f3d9a4;background:#fffaf0"><h3>🧾 ${d.pendingPayments} vaga(s) aguardando pagamento simulado</h3>
-      <p class="muted" style="margin:0 0 12px">Elas ainda não estão visíveis para freelancers. Confirme o pagamento simulado para publicar, ou cancele sem cobrança.</p>
-      <button class="secondary" data-goto="vagas">Ver minhas vagas</button></div>` : ""}
-    ${notif.notifications.length ? `<div class="card" style="border-color:#f3d9a4;background:#fffaf0"><h3>🔔 ${notif.notifications.length} aviso(s) para você</h3>
-      <p class="muted" style="margin:0 0 12px">${esc(notif.notifications[0].title)} — ${esc(notif.notifications[0].detail)}</p>
-      <button class="secondary" data-goto="notificacoes">Ver notificações</button></div>` : ""}
+    <div class="card stat"><span class="muted">Mensagens novas</span><b>${d.messages}</b></div></div>
+    ${role === "empresa" && d.pendingPayments ? `<div class="card alert"><h3>🧾 ${d.pendingPayments} vaga(s) aguardando pagamento</h3>
+      <p class="muted">Ainda não estão visíveis. Pague (simulado) ou cancele sem cobrança.</p>
+      <button class="secondary" data-goto="vagas">Ver vagas</button></div>` : ""}
+    ${notif.notifications.length ? `<div class="card alert"><h3>🔔 ${notif.notifications.length} aviso(s)</h3>
+      <p class="muted clamp2">${esc(notif.notifications[0].title)} — ${esc(notif.notifications[0].detail)}</p>
+      <button class="secondary" data-goto="notificacoes">Ver avisos</button></div>` : ""}
     <div class="quick">
       ${role === "empresa"
-        ? `<button data-goto="publicar"><strong>➕ Publicar vaga</strong><span>Anuncie um serviço em minutos.</span></button>
-           <button data-goto="candidaturas"><strong>📥 Candidaturas</strong><span>Aceite um freelancer para iniciar o contrato.</span></button>`
-        : `<button data-goto="vagas"><strong>💼 Ver vagas</strong><span>Encontre serviços abertos para você.</span></button>
-           <button data-goto="contratos"><strong>📷 Fazer check-in</strong><span>Use o código MF- da empresa na chegada.</span></button>`}
-      <button data-goto="pagamentos"><strong>💰 Financeiro</strong><span>Valores retidos e liberados (simulados).</span></button>
-      <button data-goto="perfil"><strong>👤 Meu perfil</strong><span>Conta, documento mascarado e reputação.</span></button>
-    </div>
-    <div class="card"><h3>Como funciona</h3><ol class="muted" style="line-height:1.8">
-      <li>Empresa cria a vaga e confirma o <strong>pagamento simulado</strong> de diária + taxa de 10% (só dela) para publicar; o total fica retido em escrow simulado. Cancelar antes de pagar = sem cobrança; vaga publicada e não preenchida: cancelar = <strong>estorno de 100%</strong>.</li>
-      <li>Freelancer se candidata; ao aceitar, a taxa é capturada e o contrato começa aguardando check-in.</li>
-      <li>Na chegada, a empresa mostra o <strong>QR de check-in</strong> e o freelancer escaneia para iniciar.</li>
-      <li>Freelancer marca concluído; a empresa confirma ou contesta em <strong>48h</strong> (sem resposta, libera automático). Diária integral vai ao freelancer (Pix simulado) e os dois se avaliam.</li></ol></div>
-    ${rulesHtml}`;
+        ? `<button data-goto="publicar"><strong>➕ Publicar vaga</strong><span>Diária + taxa de 10%.</span></button>
+           <button data-goto="candidaturas"><strong>📥 Candidaturas</strong><span>Aceite e inicie o contrato.</span></button>`
+        : `<button data-goto="vagas"><strong>💼 Ver vagas</strong><span>Serviços abertos para você.</span></button>
+           <button data-goto="contratos"><strong>📷 Check-in</strong><span>Código MF- na chegada.</span></button>`}
+      <button data-goto="carteira"><strong>👛 Carteira</strong><span>Saldos, extrato e saque.</span></button>
+      <button data-goto="perfil"><strong>👤 Perfil</strong><span>Conta e reputação.</span></button>
+    </div>`;
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });
 }
 
@@ -289,10 +276,8 @@ function bindJobButtons(panel) {
 async function panelPublicar(panel) {
   const finance = await api("/api/finance").catch(() => null);
   const credit = finance?.totals?.creditBalanceCents || 0;
-  panel.innerHTML = `<div class="card" style="max-width:640px"><h2>Anunciar vaga</h2>
-    <p class="muted">Você paga a diária + <strong>taxa de 10%</strong> do Meu Free. O freelancer recebe a diária integral.
-    Ao continuar, você confirma o <strong>pagamento simulado</strong> e só então a vaga é publicada, com o total retido
-    (escrow simulado). Se a vaga não for preenchida, cancele e receba <strong>estorno de 100%</strong>.</p>
+  panel.innerHTML = `<div class="card form-card"><h2>Publicar vaga</h2>
+    <p class="muted">Diária integral do freelancer + <strong>taxa de 10%</strong>. Pague (simulado) para publicar.</p>
     ${credit ? `<p class="badge teal">🎟️ Crédito disponível: ${money(credit)} — será abatido automaticamente desta vaga.</p>` : ""}
     <label for="jTitle">Título</label><input id="jTitle" placeholder="Ex.: Instalação de ar-condicionado" />
     <label for="jCategory">Categoria</label><input id="jCategory" placeholder="Ex.: Manutenção" />
@@ -334,8 +319,7 @@ function panelPagamento(panel, job) {
   panel.innerHTML = `<div class="card paycard">
     <span class="badge warn">🧾 Pagamento simulado — nenhum Pix real é feito ${DEMO ? "nesta demonstração" : "neste protótipo"}</span>
     <h2 style="margin-top:12px">Confirme o pagamento para publicar a vaga</h2>
-    <p class="muted">“${esc(job.title)}” ainda <strong>não está visível</strong> para freelancers.
-    ${charged > 0 ? "Confira os valores e confirme o pagamento simulado abaixo." : "Seu crédito cobre todo o total: é só confirmar a publicação, sem cobrança."}</p>
+    <p class="muted clamp2" title="${esc(job.title)}">“${esc(job.title)}” ainda <strong>não está visível</strong>. ${charged > 0 ? "Confirme para publicar." : "Crédito cobre tudo: confirme sem cobrança."}</p>
     <dl class="kv paykv">
       <dt>Diária do freelancer (integral)</dt><dd>${money(daily)}</dd>
       <dt>Taxa Meu Free (10%, só da empresa)</dt><dd>${money(fee)}</dd>
@@ -344,9 +328,7 @@ function panelPagamento(panel, job) {
     </dl>
     ${charged > 0 ? `<div class="fakqr" role="img" aria-label="QR code Pix simulado de demonstração"><span>QR Pix<br/>SIMULADO</span></div>
     <p class="muted small" style="text-align:center">Código Pix simulado (fictício, não pague de verdade):<br/><code>${esc(code)}</code></p>` : ""}
-    <p class="muted small">Ao confirmar, o total de ${money(total)} fica retido em escrow simulado e a vaga é publicada.
-    Se cancelar agora, <strong>nenhuma cobrança é feita</strong>${creditApplied ? " e o crédito reservado é restaurado" : ""}.
-    Em produção, esta etapa seria um Pix real via PSP licenciado, confirmado por webhook.</p>
+    <p class="muted small">Confirmar retém ${money(total)} (simulado) e publica. Cancelar: <strong>sem cobrança</strong>${creditApplied ? ", crédito restaurado" : ""}.</p>
     <div class="row" style="margin-top:16px">
       <button id="confirmPayBtn" style="flex:1">${charged > 0 ? `Confirmar pagamento simulado de ${money(charged)}` : "Confirmar publicação (crédito cobre tudo)"}</button>
       <button class="secondary" id="cancelPayBtn">Cancelar sem cobrança</button>
@@ -502,37 +484,90 @@ async function panelContratos(panel, role) {
   });
 }
 
-async function panelPagamentos(panel, role) {
-  const { totals, payments } = await api("/api/finance");
-  panel.innerHTML = `<h2>Financeiro <span class="badge warn">escrow simulado</span></h2>
-  <p class="muted">Taxa de 10% paga só pela empresa; o freelancer recebe a diária integral. Valores calculados dos contratos, sem dinheiro real.</p>
-  <div class="stats">
-    <div class="card stat"><span class="muted">🔒 Retido em escrow (diária + taxa)</span><b>${money(totals.heldCents)}</b><span class="muted small">${totals.heldCount} pagamento(s) aguardando conclusão</span></div>
-    ${totals.pendingPaymentCount ? `<div class="card stat"><span class="muted">🧾 Aguardando pagamento simulado</span><b>${money(totals.pendingPaymentCents || 0)}</b><span class="muted small">${totals.pendingPaymentCount} vaga(s) ainda não publicada(s) — não conta como retido</span></div>` : ""}
-    <div class="card stat"><span class="muted">✅ Diária liberada ao freelancer</span><b>${money(totals.releasedCents)}</b><span class="muted small">${totals.releasedCount} serviço(s) concluído(s) · Pix simulado</span></div>
-    <div class="card stat"><span class="muted">🏷️ Taxa capturada (10%)</span><b>${money(totals.feeCapturedCents || 0)}</b><span class="muted small">paga pela empresa, sem reduzir a diária</span></div>
-    <div class="card stat"><span class="muted">↩️ Estornado à empresa</span><b>${money(totals.refundedCents || 0)}</b><span class="muted small">${totals.refundedCount || 0} estorno(s)</span></div>
-    ${role === "empresa" ? `<div class="card stat"><span class="muted">🎟️ Crédito disponível</span><b>${money(totals.creditBalanceCents || 0)}</b><span class="muted small">abate automaticamente a próxima vaga</span></div>` : ""}
-    <div class="card stat"><span class="muted">🧾 Total movimentado</span><b>${money(totals.movedCents)}</b><span class="muted small">${totals.count} registro(s) ${DEMO ? "nesta demonstração" : "neste protótipo"}</span></div>
+async function panelCarteira(panel, role) {
+  const [wallet, finance] = await Promise.all([api("/api/wallet"), api("/api/finance")]);
+  const b = wallet.balances;
+  const signed = (cents) => `${cents < 0 ? "− " : "+ "}${money(Math.abs(cents))}`;
+  const cards = [
+    ["👛 Disponível p/ saque", b.availableCents, ""],
+    ["🔒 Retido em escrow", b.heldCents, `${b.heldCount} contrato(s)`],
+    ...(role === "empresa" ? [
+      ["🧾 Aguardando pagamento", b.pendingPaymentCents, `${b.pendingPaymentCount} vaga(s)`],
+      ["🎟️ Crédito p/ vagas", b.creditBalanceCents, "não sacável"],
+    ] : []),
+    ...(b.disputeCents ? [["⚠️ Em disputa", b.disputeCents, "congelado"]] : []),
+    ["💸 Já sacado", b.withdrawnCents, "simulado"],
+  ];
+  panel.innerHTML = `<div class="row spread"><h2>Carteira</h2><span class="badge warn">simulação · sem Pix real</span></div>
+  <div class="stats wallet-stats">
+    ${cards.map(([label, value, note]) => `<div class="card stat"><span class="muted">${label}</span><b>${money(value)}</b>${note ? `<span class="muted small">${note}</span>` : ""}</div>`).join("")}
   </div>
-  <div class="grid">${payments.map((p) => `<article class="card hover">
-    <span class="badge ${p.status.startsWith("liberado") ? "ok" : p.status === "cancelado_sem_cobranca" ? "bad" : "warn"}">${esc(statusLabel(p.status))}</span>
-    <h3 style="margin-top:10px">${esc(p.jobTitle || "Serviço")}</h3>
-    <p class="muted">${role === "empresa" ? `Para: ${esc(p.freelancerName || "")}` : `De: ${esc(p.companyName || "")}`}</p>
-    <span class="price">${money(p.dailyCents ?? p.amountCents)} <span class="muted small">diária integral</span></span>
-    <p class="muted small">${breakdown(p.dailyCents ?? p.amountCents, p.feeCents, p.totalCents)}${p.creditAppliedCents ? `<br/>Crédito aplicado: ${money(p.creditAppliedCents)} · cobrado (simulado): ${money(p.chargedCents)}` : ""}${p.refundedCents ? `<br/>Estornado: ${money(p.refundedCents)}` : ""}${p.creditGeneratedCents ? `<br/>Crédito gerado: ${money(p.creditGeneratedCents)}` : ""}${p.feeCapturedCents ? `<br/>Taxa capturada: ${money(p.feeCapturedCents)}` : ""}</p>
-    <p class="muted">${p.status === "aguardando_pagamento_simulado" ? `Aguardando o pagamento simulado de ${money(p.chargedCents)} para publicar a vaga — nada foi cobrado nem retido ainda.`
-      : p.status === "cancelado_sem_cobranca" ? "Cancelado antes do pagamento: nenhuma cobrança foi feita e o crédito reservado foi restaurado."
-      : p.releasedAt ? `Diária liberada em ${new Date(p.releasedAt).toLocaleString("pt-BR")}${p.autoReleased ? " (automática, após 48h)" : ""}` : p.refundedAt ? `Estornado em ${new Date(p.refundedAt).toLocaleString("pt-BR")}` : "Retido até a conclusão do serviço."}</p>
-  </article>`).join("") || emptyState("💰", "Nenhum movimento ainda", "Quando um contrato for criado, o valor retido aparece aqui.")}</div>
-  <p class="muted">Valores simulados, calculados a partir dos contratos ${DEMO ? "desta demonstração" : "deste protótipo"}. Em produção, o dinheiro fica com um PSP licenciado (Pix/cartão com split), nunca na conta da plataforma sem autorização do Banco Central.</p>`;
+  <div class="wallet-grid">
+    <section class="card form-card" aria-labelledby="withdrawTitle">
+      <h3 id="withdrawTitle">Sacar saldo</h3>
+      <p class="muted small">Saque <strong>simulado</strong>. Em produção, a chave Pix precisa ser do titular verificado (KYC).</p>
+      <label for="wAmount">Valor (R$)</label>
+      <input id="wAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0,00" ${b.availableCents ? "" : "disabled"} />
+      <label for="wPix">Chave Pix</label>
+      <input id="wPix" autocomplete="off" placeholder="E-mail, telefone, CPF/CNPJ ou aleatória" ${b.availableCents ? "" : "disabled"} />
+      <p class="muted small" id="wSummary" aria-live="polite">${b.availableCents ? `Disponível: ${money(b.availableCents)}.` : "Sem saldo disponível para saque."}</p>
+      <button id="withdrawBtn" ${b.availableCents ? "" : "disabled"}>Confirmar saque simulado</button>
+    </section>
+    <section class="card" aria-labelledby="txTitle">
+      <h3 id="txTitle">Extrato</h3>
+      <div class="tx-list">
+      ${wallet.transactions.map((t) => `<div class="tx">
+        <div class="tx-main"><strong class="clamp1" title="${esc(t.label)}">${esc(t.label)}</strong>
+        <span class="muted small clamp1" title="${esc(t.jobTitle || "")}">${t.jobTitle ? esc(t.jobTitle) + " · " : ""}${new Date(t.at).toLocaleString("pt-BR")}</span></div>
+        <strong class="${t.amountCents < 0 ? "neg" : "pos"}">${signed(t.amountCents)}</strong></div>`).join("")
+        || `<p class="muted">Nenhuma movimentação ainda.</p>`}
+      </div>
+    </section>
+  </div>
+  ${wallet.withdrawals.length ? `<h3 class="section-title">Saques</h3>
+    <div class="grid">${wallet.withdrawals.map((w) => `<article class="card">
+      <span class="badge ok">Concluído (simulação)</span>
+      <p class="price">${money(w.amountCents)}</p>
+      <p class="muted small">Pix ${esc(w.pixKeyType)} ${esc(w.pixKeyMasked)} · ${new Date(w.createdAt).toLocaleString("pt-BR")}</p>
+    </article>`).join("")}</div>` : ""}
+  <h3 class="section-title">Contratos e retenções</h3>
+  <div class="grid">${finance.payments.map((pay) => `<article class="card hover">
+    <span class="badge ${pay.status.startsWith("liberado") ? "ok" : pay.status === "cancelado_sem_cobranca" ? "bad" : "warn"}">${esc(statusLabel(pay.status))}</span>
+    <h3 class="clamp2" title="${esc(pay.jobTitle || "Serviço")}">${esc(pay.jobTitle || "Serviço")}</h3>
+    <p class="muted clamp1">${role === "empresa" ? `Para: ${esc(pay.freelancerName || "—")}` : `De: ${esc(pay.companyName || "—")}`}</p>
+    <span class="price">${money(pay.dailyCents ?? pay.amountCents)} <span class="muted small">diária integral</span></span>
+    <p class="muted small">${breakdown(pay.dailyCents ?? pay.amountCents, pay.feeCents, pay.totalCents)}</p>
+  </article>`).join("") || emptyState("👛", "Nada por aqui ainda", "Contratos e retenções aparecem aqui.")}</div>`;
+  const amountEl = document.getElementById("wAmount");
+  const pixEl = document.getElementById("wPix");
+  const summary = document.getElementById("wSummary");
+  const updateSummary = () => {
+    const cents = Math.round(Number(amountEl.value) * 100);
+    summary.textContent = cents > 0
+      ? `Você saca ${money(cents)} (simulado)${pixEl.value.trim() ? ` para a chave informada` : ""}. Restam ${money(Math.max(0, b.availableCents - cents))}.`
+      : `Disponível: ${money(b.availableCents)}.`;
+  };
+  amountEl?.addEventListener("input", updateSummary);
+  pixEl?.addEventListener("input", updateSummary);
+  document.getElementById("withdrawBtn")?.addEventListener("click", async () => {
+    const amountCents = Math.round(Number(amountEl.value) * 100);
+    const pixKey = pixEl.value.trim();
+    if (!amountCents || amountCents <= 0) return toast("Informe um valor maior que zero.");
+    if (amountCents > b.availableCents) return toast("Valor acima do saldo disponível.");
+    if (!pixKey) return toast("Informe a chave Pix.");
+    if (!confirm(`Confirmar saque simulado de ${money(amountCents)}?\nNenhum Pix real será enviado.`)) return;
+    try {
+      await post("/api/wallet/withdraw", { amountCents, pixKey });
+      toast("Saque simulado concluído e registrado no extrato.");
+      render();
+    } catch (e) { toast(e.message); }
+  });
 }
 
 async function panelNotificacoes(panel) {
   const { notifications } = await api("/api/notifications");
-  panel.innerHTML = `<div class="row spread"><h2>Notificações</h2>
+  panel.innerHTML = `<div class="row spread"><h2>Avisos</h2>
     ${notifications.length ? `<button class="secondary" id="markAllRead">Marcar todas como lidas</button>` : ""}</div>
-    <p class="muted">Avisos gerados a partir do estado atual da sua conta. Avisos lidos não voltam a aparecer.</p>
     ${notifications.map((n) => `<div class="notif"><span class="nic" aria-hidden="true">${n.icon}</span>
       <div style="flex:1"><strong>${esc(n.title)}</strong><br/><span class="muted">${esc(n.detail)}</span></div>
       <span class="row"><button class="secondary" data-open="${esc(n.id)}" data-goto="${esc(n.tab)}">Abrir</button>
@@ -623,16 +658,14 @@ async function panelPerfil(panel, role) {
         ${role === "empresa" ? `<dt>Crédito disponível</dt><dd>${money(stats.creditBalanceCents || 0)} <span class="muted small">abate a próxima vaga</span></dd>` : ""}
         ${role === "freelancer" ? `<dt>Faltas registradas</dt><dd>${stats.noShows || 0}</dd>` : ""}
       </dl>
-      <div class="row"><button class="secondary" data-goto="pagamentos">Ver financeiro</button>
+      <div class="row"><button class="secondary" data-goto="carteira">Carteira</button>
       <button class="secondary" data-goto="avaliacoes">Ver avaliações</button>
-      <button class="secondary" data-goto="regras">Regras e taxa</button></div></div>
-    <div class="card"><h3>🔒 Segurança da conta</h3>
+      <button class="secondary" data-goto="regras">Regras</button></div></div>
+    <div class="card"><h3>🔒 Segurança</h3>
       <ul class="clean muted">
-        <li>${role === "empresa" ? "Empresa somente com CNPJ" : "Freelancer com CPF ou CNPJ"} — dígitos verificadores validados no cadastro.</li>
-        <li>Check-in com código MF- de uso único, válido por 5 minutos.</li>
-        <li>Pagamento simulado antes de publicar: diária + taxa de 10% (só da empresa) retidas em escrow simulado; diária integral ao freelancer.</li>
-        <li>Vaga não preenchida: estorno de 100%. Confirmação em até 48h ou liberação automática.</li>
-        <li>${DEMO ? "Nesta demo os dados ficam só neste navegador; não use dados reais." : "Dados em memória no servidor e escrow simulado; não use dados reais."}</li>
+        <li>${role === "empresa" ? "Empresa só com CNPJ" : "Freelancer com CPF ou CNPJ"}.</li>
+        <li>Documento mascarado; check-in MF- de uso único (5 min).</li>
+        <li>${DEMO ? "Demo: dados só neste navegador." : "Protótipo: dados em memória."} Não use dados reais.</li>
       </ul></div>
   </div>`;
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });

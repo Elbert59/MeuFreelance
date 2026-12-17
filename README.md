@@ -35,7 +35,7 @@ GitHub Pages) ganhou visual novo e telas novas, sem mudar as regras do produto:
   **simulado**, calculados dos contratos reais da demonstração.
 - **Avaliações**: após concluir um serviço, empresa e freelancer se avaliam
   (1–5 estrelas + comentário, uma vez por contrato); média aparece no Perfil.
-- **Notificações**: avisos derivados do estado da conta (candidaturas, check-in
+- **Avisos**: avisos derivados do estado da conta (candidaturas, check-in
   pendente, pagamento liberado, avaliações pendentes, mensagens).
 - **Visão geral**: ações rápidas e alerta de notificações.
 - Código de check-in da demo agora tem prefixo `MF-` (uso único, 5 minutos).
@@ -110,7 +110,7 @@ Agora o fluxo espelha o real (tudo simulado, nenhum Pix de verdade):
    total, a confirmação é um toque, sem fingir cobrança (total R$ 0,00).
 5. Vaga aguardando pagamento fica listada em *Minhas vagas* para retomar
    ("Pagar agora") ou cancelar; não expira sozinha no protótipo (em produção,
-   o QR Pix real teria expiração). Financeiro mostra o pendente separado do
+   o QR Pix real teria expiração). A Carteira mostra o pendente separado do
    retido, e há notificações de pagamento pendente/confirmado/cancelado sem
    cobrança.
 
@@ -134,13 +134,13 @@ Política implementada em paridade (backend, frontend separado e demo):
 | Contestação dentro das 48h | Congelada até retirar a contestação (libera) ou o freelancer aceitar o estorno | Segue a saída escolhida |
 
 - A quebra **diária + taxa = total** aparece antes de publicar a vaga, nos
-  contratos e no Financeiro dos dois lados (retido, liberado, taxa capturada,
+  contratos e na Carteira dos dois lados (retido, liberado, taxa capturada,
   estornado e crédito), sempre rotulado como simulação.
 - O crédito da empresa **abate automaticamente** o total da próxima vaga
   (reservado na criação, consumido na confirmação do pagamento simulado); se
   essa vaga for cancelada sem preenchimento, o valor cobrado é estornado e o
   crédito usado é restaurado (sem contar duas vezes).
-- A tela **Regras e taxa** (e a página inicial) explica a política em linguagem
+- A tela **Regras** explica a política em linguagem
   simples. Mediação de disputa por administrador é pendência de produção.
 - **Custos/impostos (produção)**: os 10% precisam cobrir o custo do PSP/split
   e os impostos sobre a taxa — a nota é sobre os R$ 10 da taxa, não sobre os
@@ -152,6 +152,35 @@ Política implementada em paridade (backend, frontend separado e demo):
   Com a etapa de pagamento simulado: **18/18** (novos: vaga aguardando
   pagamento invisível/sem candidatura, confirmar publica e retém, cancelar sem
   cobrança com crédito restaurado, crédito cobrindo 100% e RBAC de terceiro).
+
+## Carteira virtual + limpeza visual (2026-12-17)
+
+- **Carteira** (substitui o Financeiro, sem duplicar telas) para empresa e
+  freelancer: saldo **disponível para saque**, **retido em escrow**,
+  **aguardando pagamento** e **crédito** (empresa), valor **em disputa**,
+  **extrato** cronológico derivado dos contratos/pagamentos/saques e
+  histórico de saques.
+- **Regra de saldos**: freelancer — disponível = diárias liberadas − saques;
+  empresa — disponível = estornos recebidos − saques. O **crédito de taxa
+  não é sacável**: continua abatendo a próxima vaga (política vigente).
+- **Saque simulado**: valor até o disponível + chave Pix com formato validado
+  (e-mail, telefone, CPF/CNPJ com checksum ou aleatória; chave mascarada no
+  registro). Valor zero/acima do saldo/chave inválida são recusados. Nenhum
+  Pix real é enviado; em produção, saldo e saque só via PSP licenciado, com
+  chave do titular verificado (KYC) — a plataforma nunca custodia dinheiro
+  sem autorização do Banco Central.
+- **Limpeza visual/responsividade**: landing enxuta (título, resumo em selos,
+  4 passos curtos; detalhe das regras só na aba *Regras*), textos internos
+  curtos, cards em grade alinhada (`minmax`/`auto-fit`, mesma altura por
+  linha), títulos/valores sem quebra feia (clamp + reticências com título
+  completo), largura máxima centralizada em monitor grande, sem rolagem
+  horizontal, barra inferior só no celular e abas roláveis no celular /
+  em linhas no desktop. Faixas cobertas em CSS: celular pequeno (~360px),
+  celular grande, tablet (~768px), notebook (1024–1280px) e monitor
+  grande (≥1440px).
+- Testes: **20/20** (novos: carteira do freelancer com saque, carteira da
+  empresa com estorno/crédito e RBAC) + smoke do mock com migração de banco
+  antigo sem `withdrawals`.
 
 ## Como rodar o projeto completo
 
@@ -177,24 +206,24 @@ Contas de demonstração (senha `Demo@12345`):
 1. Entre como **empresa** → *Publicar vaga* → preencha → *Continuar para o
    pagamento simulado* → confira diária + taxa − crédito → *Confirmar
    pagamento simulado* (só agora a vaga é publicada).
-2. Saia, entre como **freelancer** → *Vagas disponíveis* → *Candidatar-se* e envie uma *Mensagem*.
+2. Saia, entre como **freelancer** → *Vagas* → *Candidatar-se* e envie uma *Mensagem*.
 3. Volte como **empresa** → *Candidaturas* → *Aceitar* (a taxa é capturada; o total já estava retido desde o pagamento simulado).
-4. Em *Contratos e QR* → *Gerar QR de check-in* (válido por 5 minutos, uso único).
-5. Como **freelancer** → *Contratos e check-in* → escaneie com a câmera ou cole o código → serviço inicia.
+4. Em *Contratos* → *Gerar QR de check-in* (válido por 5 minutos, uso único).
+5. Como **freelancer** → *Contratos* → escaneie com a câmera ou cole o código → serviço inicia.
    Tentar usar o mesmo QR de novo deve falhar (anti-replay).
 6. Como **freelancer** → *Marcar serviço como concluído*; como **empresa** →
    *Confirmar e liberar diária integral* (ou conteste em até 48h; sem resposta,
-   libera automático) → veja a quebra diária/taxa em *Financeiro* e avalie em
+   libera automático) → veja o saldo em *Carteira* e saque (simulado) se quiser e avalie em
    *Avaliações* (os dois lados se avaliam uma vez).
 8. Teste os estornos: crie uma vaga e cancele na tela de pagamento (sem
    cobrança), cancele uma vaga aberta (estorno de 100%) e um contrato antes do
    check-in (diária estornada + taxa em crédito na próxima vaga).
-7. Confira *Perfil* (reputação) e *Notificações* (marque como lidas).
+7. Confira *Perfil* (reputação) e *Avisos* (marque como lidas).
 
 ## Testes automatizados
 
 ```bash
-npm test        # 18 testes: fluxo completo, pagamento simulado, aceite duplo, avaliações, notificações, financeiro, taxa de 10%, estornos, crédito, falta, 48h e disputa
+npm test        # 20 testes: fluxo completo, pagamento simulado, aceite duplo, avaliações, notificações, carteira/saque, taxa de 10%, estornos, crédito, falta, 48h e disputa
 npm run build:demo  # regenera a demo em arquivo único a partir de frontend/ (fonte única)
 ```
 
@@ -208,7 +237,7 @@ meu-free/
 ├── frontend/            # SPA (HTML/CSS/JS) + servidor estático de dev — FONTE ÚNICA da interface
 │   ├── index.html       # casca do frontend separado (precisa de styles.css/app.js + backend)
 │   ├── styles.css       # visual novo (também embutido na demo gerada)
-│   ├── app.js           # telas: login/cadastro, dashboards, vagas, QR, financeiro, mensagens, notificações, avaliações, perfil
+│   ├── app.js           # telas: login/cadastro, dashboards, vagas, QR, carteira, mensagens, avisos, avaliações, perfil
 │   ├── demo.html        # demo em arquivo único — GERADO por npm run build:demo, não editar
 │   ├── demo-mock.js     # mock da API da demo (espelha as rotas/regras do backend)
 │   └── server.mjs
@@ -217,7 +246,7 @@ meu-free/
 │   │   ├── server.js    # rotas, RBAC, rate-limit, headers de segurança
 │   │   ├── store.js     # dados em memória + seed demo (trocar por PostgreSQL)
 │   │   ├── security.js  # scrypt, token assinado HMAC, nonces
-│   │   └── validation.js# CPF/CNPJ, e-mail, política de senha
+│   │   └── validation.js# CPF/CNPJ, e-mail, senha, formato de chave Pix
 │   └── test/api.test.js
 └── docs/
     ├── ARCHITECTURE.md
@@ -252,7 +281,9 @@ meu-free/
 | POST | `/api/contracts/:id/dispute/withdraw` | empresa | Retira a contestação e libera |
 | POST | `/api/contracts/:id/dispute/accept-refund` | freelancer | Aceita o estorno (diária volta, taxa em crédito) |
 | GET | `/api/payments` | ambos | Pagamentos/recebimentos |
-| GET | `/api/finance` | ambos | Retido, diária liberada, taxa capturada, estornado, crédito + pagamentos (`simulated: true`) |
+| GET | `/api/finance` | ambos | Totais do escrow simulado + pagamentos (`simulated: true`) |
+| GET | `/api/wallet` | ambos | Carteira: saldos (disponível/retido/pendente/crédito/disputa), extrato e saques |
+| POST | `/api/wallet/withdraw` | dono | Saque **simulado** até o disponível, chave Pix validada e mascarada |
 | GET | `/api/profile` | ambos | Conta (documento mascarado), reputação e resumo de atividade |
 | GET | `/api/reviews` | ambos | Avaliações recebidas/feitas e pendentes de avaliar |
 | POST | `/api/reviews` | partes do contrato | Avalia (1–5) após a conclusão; duplicada = 409 |

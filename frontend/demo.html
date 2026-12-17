@@ -17,98 +17,197 @@
        frontend separado; scripts/build-demo.mjs embute CSS/JS/mock e gera a
        demo em arquivo único (index.html da raiz). Não edite as cópias geradas. -->
   <style>
-/* Meu Free — visual compartilhado: frontend separado e demo em arquivo único
-   usam ESTE arquivo (a demo é gerada por scripts/build-demo.mjs). */
-:root{--bg:#eef1f8;--card:#fff;--text:#131a26;--muted:#55627a;--brand:#2456e6;--brand-dark:#173a9e;--brand2:#0aa79b;--danger:#c81e1e;--ok:#12733c;--warn:#9a5b00;--border:#dde3ef;--radius:18px;--shadow:0 10px 30px rgba(19,32,68,.08)}
+/* Meu Free — visual compartilhado (frontend separado + demo gerada).
+   Grade consistente, pouco texto por tela e responsivo de 320px a monitor
+   grande: conteúdo com largura máxima, sem rolagem horizontal. */
+:root{
+  --bg:#eef1f8;--card:#fff;--text:#131a26;--muted:#55627a;
+  --brand:#2456e6;--brand-dark:#173a9e;--brand2:#0aa79b;
+  --danger:#c81e1e;--ok:#12733c;--warn:#9a5b00;--border:#dde3ef;
+  --radius:16px;--shadow:0 8px 24px rgba(19,32,68,.08);--gap:16px;
+}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
-body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;background:radial-gradient(900px 420px at 85% -80px,rgba(36,86,230,.16),transparent 60%),radial-gradient(700px 380px at -10% 0,rgba(10,167,155,.14),transparent 55%),var(--bg);color:var(--text);line-height:1.5;-webkit-font-smoothing:antialiased}
+html,body{overflow-x:hidden}
+body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  background:radial-gradient(900px 420px at 85% -80px,rgba(36,86,230,.14),transparent 60%),
+  radial-gradient(700px 380px at -10% 0,rgba(10,167,155,.12),transparent 55%),var(--bg);
+  color:var(--text);line-height:1.45;-webkit-font-smoothing:antialiased}
 :focus-visible{outline:3px solid rgba(36,86,230,.55);outline-offset:2px;border-radius:6px}
-.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 22px;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10}
-.brand{font-size:21px;letter-spacing:-.02em;display:flex;align-items:center;gap:9px}
-.logo{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;font-weight:800;font-size:14px;box-shadow:0 6px 16px rgba(36,86,230,.35)}
+img,svg,video{max-width:100%}
+
+/* Topo e estrutura */
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;
+  padding:10px clamp(14px,3vw,28px);background:rgba(255,255,255,.94);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10}
+.brand{font-size:20px;letter-spacing:-.02em;display:flex;align-items:center;gap:9px;white-space:nowrap}
+.logo{display:inline-grid;place-items:center;width:38px;height:38px;flex:0 0 38px;border-radius:12px;
+  background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;font-weight:800;font-size:14px}
 #topNav{display:flex;align-items:center;gap:10px;min-width:0}
-.avatar{display:inline-grid;place-items:center;width:38px;height:38px;flex:0 0 38px;border-radius:50%;background:linear-gradient(135deg,var(--brand2),var(--brand));color:#fff;font-weight:800;font-size:13px}
-.avatar.big{width:64px;height:64px;flex-basis:64px;font-size:22px}
-.navwho{display:flex;align-items:center;gap:9px;min-width:0}.navwho .who{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34vw}
-.container{max-width:1120px;margin:0 auto;padding:30px 18px 56px}
-.footer{text-align:center;color:var(--muted);padding:26px 18px 40px;font-size:13px}
-.hero{display:grid;grid-template-columns:1.12fr .88fr;gap:26px;align-items:start}
-@media(max-width:860px){.hero{grid-template-columns:1fr}}
-.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px;box-shadow:var(--shadow)}
-.card.hover{transition:transform .15s ease,box-shadow .15s ease}
-@media(hover:hover){.card.hover:hover{transform:translateY(-2px);box-shadow:0 16px 36px rgba(19,32,68,.12)}}
-h1{font-size:clamp(29px,4.4vw,46px);line-height:1.07;letter-spacing:-.025em;margin:12px 0 14px}
+.avatar{display:inline-grid;place-items:center;width:38px;height:38px;flex:0 0 38px;border-radius:50%;
+  background:linear-gradient(135deg,var(--brand2),var(--brand));color:#fff;font-weight:800;font-size:13px}
+.avatar.big{width:60px;height:60px;flex-basis:60px;font-size:21px}
+.navwho{display:flex;align-items:center;gap:9px;min-width:0}
+.navwho .who{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:30vw;line-height:1.2}
+.container{width:100%;max-width:1180px;margin:0 auto;padding:clamp(18px,3vw,34px) clamp(14px,3vw,24px) 56px}
+.footer{text-align:center;color:var(--muted);padding:22px 16px 36px;font-size:13px}
+.section-title{margin:26px 0 12px}
+
+/* Texto: curto, sem quebra feia */
+h1{font-size:clamp(28px,4.2vw,44px);line-height:1.08;letter-spacing:-.025em;margin:12px 0}
 h1 .grad{background:linear-gradient(92deg,var(--brand),var(--brand2));-webkit-background-clip:text;background-clip:text;color:transparent}
-h2{margin:0 0 14px;letter-spacing:-.01em}h3{margin:0 0 6px}
+h2{font-size:clamp(20px,2.4vw,26px);margin:0 0 12px;letter-spacing:-.01em}
+h3{margin:0 0 6px;font-size:17px}
+p{margin:0 0 10px}
+.lead{font-size:clamp(16px,1.8vw,19px);color:var(--muted);max-width:34em}
 .muted{color:var(--muted)}.small{font-size:13px}
-.badge{display:inline-flex;align-items:center;gap:5px;padding:4px 11px;border-radius:999px;background:#e8efff;color:var(--brand-dark);font-size:12px;font-weight:700}
-.badge.ok{background:#e2f5e9;color:var(--ok)}.badge.warn{background:#fdf0d7;color:var(--warn)}.badge.teal{background:#dff5f2;color:#066e64}.badge.bad{background:#fde8e8;color:var(--danger)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(282px,1fr));gap:16px}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:14px;margin:18px 0}
-.stat b{font-size:27px;display:block;letter-spacing:-.02em;margin-top:2px}
-.stat .ic{font-size:19px}
-.price{font-size:21px;font-weight:800;color:var(--brand-dark);letter-spacing:-.01em}
+.clamp1,.clamp2{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.clamp1{-webkit-line-clamp:1}.clamp2{-webkit-line-clamp:2}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;
+  background:#e8efff;color:var(--brand-dark);font-size:12px;font-weight:700;white-space:nowrap;max-width:100%}
+.badge.ok{background:#e2f5e9;color:var(--ok)}.badge.warn{background:#fdf0d7;color:var(--warn)}
+.badge.teal{background:#dff5f2;color:#066e64}.badge.bad{background:#fde8e8;color:var(--danger)}
+
+/* Landing enxuta */
+.hero{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(320px,.92fr);gap:clamp(18px,3vw,32px);align-items:start}
+.hero-copy{padding-top:clamp(4px,2vw,22px)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.chips span{background:#fff;border:1px solid var(--border);border-radius:999px;padding:7px 12px;
+  font-size:13px;font-weight:650;box-shadow:var(--shadow)}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
+.step{background:#fff;border:1px solid var(--border);border-radius:14px;padding:14px;min-height:112px}
+.step b{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--brand);color:#fff;margin-bottom:8px}
+.step strong{display:block;line-height:1.25}
+.step span{color:var(--muted);font-size:13px;line-height:1.35;display:block;margin-top:3px}
+.hero-note{margin-top:14px}
+
+/* Cards em grade quadrada/alinhada */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+  padding:clamp(16px,2vw,22px);box-shadow:var(--shadow);min-width:0}
+.card.hover{transition:transform .15s ease,box-shadow .15s ease}
+@media(hover:hover){.card.hover:hover{transform:translateY(-2px);box-shadow:0 14px 32px rgba(19,32,68,.12)}}
+.card.alert{border-color:#f3d9a4;background:#fffaf0;margin-bottom:var(--gap)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:var(--gap);align-items:stretch}
+.grid>.card{display:flex;flex-direction:column}
+.grid>.card .row{margin-top:auto;padding-top:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:16px 0}
+.stat{display:flex;flex-direction:column;justify-content:center;min-height:104px}
+.stat b{font-size:clamp(22px,2.6vw,28px);display:block;letter-spacing:-.02em;margin:2px 0;white-space:nowrap}
+.price{font-size:20px;font-weight:800;color:var(--brand-dark);letter-spacing:-.01em;white-space:nowrap}
+.quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:16px 0}
+.quick button{text-align:left;background:#fff;color:var(--text);border:1.5px solid var(--border);
+  box-shadow:var(--shadow);padding:16px;border-radius:var(--radius);min-height:86px}
+.quick button strong{display:block;font-size:16px;margin-bottom:3px}
+.quick button span{color:var(--muted);font-weight:500;font-size:13.5px}
+.empty{text-align:center;padding:32px 20px;color:var(--muted);grid-column:1/-1}
+.empty .eic{font-size:36px;display:block;margin-bottom:8px}
+.empty h3{color:var(--text)}
+
+/* Formulários e botões */
 label{display:block;font-size:13.5px;font-weight:650;margin:14px 0 6px}
-input,select,textarea{width:100%;min-height:48px;padding:12px 13px;border:1.5px solid var(--border);border-radius:12px;font:inherit;background:#fff;color:var(--text)}
-textarea{min-height:88px;resize:vertical}
+input,select,textarea{width:100%;min-height:48px;padding:12px 13px;border:1.5px solid var(--border);
+  border-radius:12px;font:inherit;background:#fff;color:var(--text)}
+textarea{min-height:84px;resize:vertical}
 input:focus,select:focus,textarea:focus{border-color:var(--brand);outline:3px solid rgba(36,86,230,.18)}
-button,.btn{border:0;border-radius:12px;min-height:44px;padding:11px 17px;font:inherit;font-weight:700;cursor:pointer;background:linear-gradient(135deg,var(--brand),#1b46c4);color:#fff;box-shadow:0 5px 14px rgba(36,86,230,.25)}
+button,.btn{border:0;border-radius:12px;min-height:44px;padding:11px 16px;font:inherit;font-weight:700;
+  cursor:pointer;background:linear-gradient(135deg,var(--brand),#1b46c4);color:#fff;
+  box-shadow:0 5px 14px rgba(36,86,230,.22);white-space:nowrap}
 button:active{transform:translateY(1px)}
 button.secondary{background:#e9eef8;color:var(--text);box-shadow:none}
 button.ghost{background:transparent;color:var(--brand-dark);box-shadow:none}
 button:disabled{opacity:.55;cursor:not-allowed;transform:none}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.spread{justify-content:space-between}
-.tabs{display:flex;gap:8px;margin:20px 0;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
-.tabs button{flex:0 0 auto;background:#fff;color:var(--text);border:1.5px solid var(--border);box-shadow:none;border-radius:999px;padding:10px 16px}
-.tabs button.active{background:var(--brand);color:#fff;border-color:var(--brand)}
+.form-card{max-width:640px}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#e9eef8;padding:5px;border-radius:14px}
-.seg button{background:transparent;color:var(--text);box-shadow:none;border-radius:10px}
+.seg button{background:transparent;color:var(--text);box-shadow:none;border-radius:10px;white-space:normal}
 .seg button.active{background:#fff;color:var(--brand-dark);box-shadow:0 2px 8px rgba(19,32,68,.14)}
-#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#131a26;color:#fff;padding:14px 20px;border-radius:14px;opacity:0;pointer-events:none;transition:.25s;max-width:min(92vw,560px);text-align:center;z-index:30;box-shadow:0 14px 34px rgba(0,0,0,.28);font-weight:600}
-#toast.show{opacity:1;transform:translateX(-50%)}
-.qrbox{text-align:center}.qrbox svg{max-width:260px;height:auto;background:#fff;border:1px solid var(--border);border-radius:14px;padding:8px}
-code{word-break:break-all;background:#eef1f8;padding:3px 7px;border-radius:7px;font-size:12.5px}
-.msg{border-left:4px solid var(--brand2);padding:10px 14px;margin:12px 0;background:#f6f9fb;border-radius:0 12px 12px 0}
-.msg.mine{border-left-color:var(--brand);background:#f2f6ff}
-ul.clean{padding-left:19px;line-height:1.75}
-.empty{text-align:center;padding:34px 20px;color:var(--muted)}
-.empty .eic{font-size:38px;display:block;margin-bottom:8px}
-.empty h3{color:var(--text)}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:16px}
-.step{background:#f5f8ff;border:1px solid var(--border);border-radius:14px;padding:14px}
-.step b{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--brand);color:#fff;margin-bottom:8px}
-.quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:18px 0}
-.quick button{text-align:left;background:#fff;color:var(--text);border:1.5px solid var(--border);box-shadow:var(--shadow);padding:18px;border-radius:var(--radius);min-height:44px}
-.quick button strong{display:block;font-size:16px;margin-bottom:3px}
-.quick button span{color:var(--muted);font-weight:500;font-size:13.5px}
-.notif{display:flex;gap:13px;align-items:flex-start;padding:16px;border:1px solid var(--border);border-radius:14px;background:#fff;margin-bottom:12px;box-shadow:var(--shadow)}
-.notif .nic{font-size:21px;line-height:1.2}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:9px 18px;margin:14px 0}
-.kv dt{color:var(--muted);font-size:13.5px;font-weight:650}.kv dd{margin:0;font-weight:600;word-break:break-word}
-.stars{display:flex;gap:6px;margin:8px 0}
-.stars button{background:#eef1f8;color:#8a94a8;box-shadow:none;font-size:21px;padding:7px 12px;border-radius:10px}
-.stars button.on{background:#fdf0d7;color:#d98a00}
-.rating{color:#d98a00;font-weight:800;letter-spacing:1px}
-.dashhead{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
-.dashhead h1{font-size:clamp(25px,3.4vw,34px);margin:0}
+
+/* Navegação por abas: quebra em linhas no desktop, rola no celular */
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
+.tabs button{flex:0 0 auto;background:#fff;color:var(--text);border:1.5px solid var(--border);
+  box-shadow:none;border-radius:999px;padding:9px 15px;min-height:44px}
+.tabs button.active{background:var(--brand);color:#fff;border-color:var(--brand)}
+.dashhead{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.dashhead h1{font-size:clamp(24px,3vw,32px);margin:0}
 .bottomnav{display:none}
+
+/* Listas, mensagens, notificações, extrato */
+.kv{display:grid;grid-template-columns:minmax(110px,auto) minmax(0,1fr);gap:9px 18px;margin:12px 0}
+.kv dt{color:var(--muted);font-size:13.5px;font-weight:650}
+.kv dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.rules .kv dd{font-weight:500}
+.msg{border-left:4px solid var(--brand2);padding:10px 14px;margin:12px 0;background:#f6f9fb;border-radius:0 12px 12px 0;overflow-wrap:anywhere}
+.msg.mine{border-left-color:var(--brand);background:#f2f6ff}
+ul.clean{padding-left:19px;line-height:1.7;margin:8px 0}
+.notif{display:flex;gap:12px;align-items:flex-start;padding:15px;border:1px solid var(--border);
+  border-radius:14px;background:#fff;margin-bottom:10px;box-shadow:var(--shadow)}
+.notif .nic{font-size:20px;line-height:1.2;flex:0 0 auto}
+.notif>div{min-width:0}
+.stars{display:flex;gap:6px;margin:8px 0;flex-wrap:wrap}
+.stars button{background:#eef1f8;color:#8a94a8;box-shadow:none;font-size:20px;padding:7px 12px;border-radius:10px}
+.stars button.on{background:#fdf0d7;color:#b96f00}
+.rating{color:#b96f00;font-weight:800;letter-spacing:1px;white-space:nowrap}
+
+/* Carteira */
+.wallet-grid{display:grid;grid-template-columns:minmax(300px,.85fr) minmax(0,1.15fr);gap:var(--gap);align-items:start}
+.tx-list{display:flex;flex-direction:column}
+.tx{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:11px 0;border-bottom:1px solid var(--border)}
+.tx:last-child{border-bottom:0}
+.tx-main{min-width:0;display:flex;flex-direction:column}
+.tx .pos{color:var(--ok);white-space:nowrap}
+.tx .neg{color:var(--danger);white-space:nowrap}
+
+/* QR / pagamento simulado */
+.qrbox{text-align:center}.qrbox svg{max-width:min(260px,100%);height:auto;background:#fff;border:1px solid var(--border);border-radius:14px;padding:8px}
+code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px;font-size:12.5px}
+.paycard{max-width:640px;margin:0 auto}
+.paykv dd{text-align:right}
+.paytotal{font-size:clamp(24px,4vw,30px);font-weight:800;color:var(--brand-dark);letter-spacing:-.02em;white-space:nowrap}
+.fakqr{width:min(190px,70vw);aspect-ratio:1;margin:16px auto 10px;border:2px dashed var(--brand);border-radius:16px;
+  display:grid;place-items:center;text-align:center;font-weight:800;color:var(--brand-dark);
+  background:repeating-conic-gradient(#e8efff 0% 25%,#fff 0% 50%) 0 0/26px 26px}
+.fakqr span{background:rgba(255,255,255,.94);padding:8px 14px;border-radius:10px;line-height:1.35}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#131a26;color:#fff;
+  padding:14px 20px;border-radius:14px;opacity:0;pointer-events:none;transition:.25s;
+  width:max-content;max-width:min(92vw,560px);text-align:center;z-index:30;box-shadow:0 14px 34px rgba(0,0,0,.28);font-weight:600}
+#toast.show{opacity:1;transform:translateX(-50%)}
+
+/* Tablet */
+@media(max-width:980px){
+  .hero{grid-template-columns:1fr}
+  .wallet-grid{grid-template-columns:1fr}
+  .steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+/* Celular */
 @media(max-width:760px){
-  .container{padding:20px 14px 96px}
-  .footer{padding-bottom:104px}
-  #toast{bottom:92px}
+  .container{padding:18px 14px 104px}
+  .footer{padding-bottom:112px}
+  #toast{bottom:96px}
   .navwho .who{display:none}
-  .bottomnav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(255,255,255,.97);border-top:1px solid var(--border);padding:6px 4px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -8px 24px rgba(19,32,68,.10)}
-  .bottomnav button{background:transparent;color:var(--muted);box-shadow:none;border-radius:12px;min-height:52px;padding:6px 2px;font-size:11.5px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+  .tabs{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .tabs::-webkit-scrollbar{display:none}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stat{min-height:96px;padding:14px}
+  .stat b{font-size:21px}
+  .kv{grid-template-columns:minmax(96px,auto) minmax(0,1fr);gap:8px 12px}
+  .notif{flex-wrap:wrap}
+  .bottomnav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;z-index:20;
+    background:rgba(255,255,255,.97);border-top:1px solid var(--border);
+    padding:6px 4px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -8px 24px rgba(19,32,68,.10)}
+  .bottomnav button{background:transparent;color:var(--muted);box-shadow:none;border-radius:12px;min-height:52px;
+    padding:6px 2px;font-size:11.5px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
   .bottomnav button .bic{font-size:20px;line-height:1}
   .bottomnav button.active{color:var(--brand-dark);background:#e8efff}
 }
+/* Celular pequeno */
+@media(max-width:420px){
+  .steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .step{min-height:104px;padding:12px}
+  .chips span{font-size:12.5px}
+  .row>button{flex:1 1 auto}
+  .seg button{padding:10px 8px;font-size:14px}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
-.paycard{max-width:640px;margin:0 auto}
-.paykv dd{text-align:right}
-.paytotal{font-size:30px;font-weight:800;color:var(--brand-dark);letter-spacing:-.02em}
-.fakqr{width:190px;height:190px;margin:18px auto 10px;border:2px dashed var(--brand);border-radius:16px;display:grid;place-items:center;text-align:center;font-weight:800;color:var(--brand-dark);background:repeating-conic-gradient(#e8efff 0% 25%,#fff 0% 50%) 0 0/26px 26px}
-.fakqr span{background:rgba(255,255,255,.92);padding:8px 14px;border-radius:10px;line-height:1.35}
 </style>
 </head>
 <body>
@@ -117,7 +216,7 @@ ul.clean{padding-left:19px;line-height:1.75}
     <nav id="topNav"></nav>
   </header>
   <main id="app" class="container"></main>
-  <footer class="footer">Meu Free · demonstração interativa · Pagamentos simulados (escrow) · Não use dados reais</footer>
+  <footer class="footer">Meu Free · demonstração · pagamentos simulados · não use dados reais</footer>
   <div id="toast" role="status" aria-live="polite"></div>
   <script>window.__MEU_FREE_DEMO__ = true;</script>
   <script>
@@ -168,7 +267,7 @@ ul.clean{padding-left:19px;line-height:1.75}
         status: "retido_escrow_simulado", feeStatus: "retida", refundedCents: 0, creditGeneratedCents: 0,
         releasedCents: 0, feeCapturedCents: 0, createdAt: j.createdAt, paidAt: j.paidAt, releasedAt: null, refundedAt: null,
         creditGeneratedAt: null, autoReleased: false })),
-      messages: [], reviews: [], credits: [], nonces: {}, readNotifications: {},
+      messages: [], reviews: [], credits: [], withdrawals: [], nonces: {}, readNotifications: {},
     };
   }
   let db;
@@ -177,7 +276,7 @@ ul.clean{padding-left:19px;line-height:1.75}
   // texto) não pode travar a demo — nesse caso recomeça do seed de demonstração.
   if (!db || typeof db !== "object" || Array.isArray(db)) db = seed();
   // Migração defensiva: bancos salvos por versões anteriores não têm as coleções novas.
-  ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews", "credits"]
+  ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews", "credits", "withdrawals"]
     .forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
   // Migração taxa de 10%: vagas/pagamentos/contratos antigos ganham os campos
   // novos com padrão sensato, sem apagar dados (diária = valor antigo).
@@ -284,6 +383,71 @@ ul.clean{padding-left:19px;line-height:1.75}
       }
     });
     if (changed) save();
+  }
+
+  // Carteira virtual (espelha o backend): disponível do freelancer = diárias
+  // liberadas − saques; da empresa = estornos − saques. Crédito de taxa não é
+  // sacável (abate a próxima vaga). Saque é SIMULADO, sem Pix real.
+  function pixKeyType(input) {
+    const raw = String(input || "").trim();
+    if (!raw || raw.length > 140) return null;
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw)) return "email";
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) return "aleatoria";
+    const d = digits(raw);
+    if (d.length === 11 && validCPF(d)) return "cpf";
+    if (d.length === 14 && validCNPJ(d)) return "cnpj";
+    const phone = d.startsWith("55") && d.length >= 12 ? d.slice(2) : d;
+    if (/^[1-9][0-9]9[0-9]{8}$/.test(phone) || /^[1-9][0-9][2-5][0-9]{7}$/.test(phone)) return "telefone";
+    return null;
+  }
+  const maskPixKey = (key) => {
+    const raw = String(key || "").trim();
+    if (raw.includes("@")) { const [a, b] = raw.split("@"); return a.slice(0, 2) + "***@" + b; }
+    const d = digits(raw);
+    if (d.length >= 8) return "***" + d.slice(-4);
+    return raw.length > 8 ? raw.slice(0, 4) + "***" + raw.slice(-4) : "***";
+  };
+  function walletView(me) {
+    const payments = db.payments.filter((p) => p.companyId === me.id || p.freelancerId === me.id);
+    const withdrawals = db.withdrawals.filter((w) => w.userId === me.id);
+    const sum = (list, f) => list.reduce((x, p) => x + (f(p) || 0), 0);
+    const held = payments.filter((p) => p.status.startsWith("retido"));
+    const disputeIds = new Set(db.contracts.filter((c) => c.status === "em_disputa").map((c) => c.id));
+    const disputed = payments.filter((p) => disputeIds.has(p.contractId));
+    const pendingPay = payments.filter((p) => p.status === "aguardando_pagamento_simulado");
+    const withdrawnCents = sum(withdrawals, (w) => w.amountCents);
+    const earnedCents = me.role === "freelancer"
+      ? sum(payments.filter((p) => p.status.startsWith("liberado")), (p) => p.releasedCents ?? p.dailyCents)
+      : sum(payments.filter((p) => p.status === "estornado_simulado"), (p) => p.refundedCents);
+    const jobTitle = (p) => db.jobs.find((j) => j.id === (p.jobId || db.contracts.find((c) => c.id === p.contractId)?.jobId))?.title || "Serviço";
+    const tx = [];
+    const add = (at, type, label, amountCents, p) => { if (at && amountCents) tx.push({
+      id: type + "_" + (p?.id || at), at, type, label, amountCents, jobTitle: p ? jobTitle(p) : null }); };
+    payments.forEach((p) => {
+      if (me.role === "empresa") {
+        add(p.paidAt, "pagamento_vaga", "Pagamento da vaga (simulado)", -p.chargedCents, p);
+        if (p.creditAppliedCents) add(p.paidAt, "credito_usado", "Crédito usado na vaga", p.creditAppliedCents, p);
+        add(p.refundedAt, "estorno", "Estorno recebido (simulado)", p.refundedCents, p);
+        add(p.creditGeneratedAt, "credito_gerado", "Crédito gerado (abate próxima vaga)", p.creditGeneratedCents, p);
+        add(p.releasedAt, "taxa_capturada", "Taxa de 10% capturada", -p.feeCapturedCents, p);
+      } else {
+        add(p.releasedAt, "diaria_liberada", p.autoReleased ? "Diária liberada automática (48h)" : "Diária liberada", p.releasedCents, p);
+      }
+    });
+    withdrawals.forEach((w) => tx.push({ id: w.id, at: w.createdAt, type: "saque",
+      label: `Saque simulado · Pix ${w.pixKeyType} ${w.pixKeyMasked}`, amountCents: -w.amountCents, jobTitle: null }));
+    tx.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    return { simulated: true, balances: {
+      availableCents: Math.max(0, earnedCents - withdrawnCents),
+      heldCents: me.role === "empresa" ? sum(held, (p) => p.totalCents ?? p.amountCents) : sum(held, (p) => p.dailyCents ?? p.amountCents),
+      heldCount: held.length,
+      pendingPaymentCents: me.role === "empresa" ? sum(pendingPay, (p) => p.chargedCents) : 0,
+      pendingPaymentCount: me.role === "empresa" ? pendingPay.length : 0,
+      creditBalanceCents: me.role === "empresa" ? creditBalance(me.id) : 0,
+      creditReservedCents: me.role === "empresa" ? sum(pendingPay, (p) => p.creditAppliedCents) : 0,
+      disputeCents: me.role === "empresa" ? sum(disputed, (p) => p.totalCents ?? p.amountCents) : sum(disputed, (p) => p.dailyCents ?? p.amountCents),
+      withdrawnCents, earnedCents,
+    }, transactions: tx, withdrawals: [...withdrawals].reverse() };
   }
   const ACTIVE = ["aguardando_checkin", "em_execucao", "aguardando_confirmacao", "em_disputa"];
 
@@ -568,6 +732,21 @@ ul.clean{padding-left:19px;line-height:1.75}
         movedCents: sumBy(moved, (p) => p.totalCents ?? p.amountCents), count: moved.length,
       }, credits: me.role === "empresa" ? db.credits.filter((c) => c.companyId === me.id) : [], payments });
     }
+
+    if (path === "wallet" && method === "GET") return reply(200, walletView(me));
+    if (path === "wallet/withdraw" && method === "POST") {
+      if (!Number.isInteger(body.amountCents) || body.amountCents <= 0)
+        return err(400, "Informe um valor de saque maior que zero.");
+      const keyType = pixKeyType(body.pixKey);
+      if (!keyType) return err(400, "Chave Pix inválida. Use e-mail, telefone, CPF/CNPJ ou chave aleatória.");
+      if (body.amountCents > walletView(me).balances.availableCents)
+        return err(409, "Valor acima do saldo disponível para saque.");
+      const withdrawal = { id: uid("wdr"), userId: me.id, amountCents: body.amountCents,
+        pixKeyType: keyType, pixKeyMasked: maskPixKey(body.pixKey),
+        status: "concluido_simulado", createdAt: new Date().toISOString() };
+      db.withdrawals.push(withdrawal); save();
+      return reply(201, { withdrawal, wallet: walletView(me) });
+    }
     if (path === "profile") {
       const mine = (c) => c.companyId === me.id || c.freelancerId === me.id;
       const received = db.reviews.filter((r) => r.toId === me.id);
@@ -668,19 +847,19 @@ ul.clean{padding-left:19px;line-height:1.75}
           title: "Pagamento simulado confirmado — vaga publicada",
           detail: `“${jobTitle(p.jobId)}” está aberta para candidaturas e o total está retido em escrow simulado.` }));
       db.payments.filter((p) => p.companyId === me.id && p.status === "cancelado_sem_cobranca")
-        .forEach((p) => list.push({ id: "n_nopay_" + p.id, icon: "🚫", tab: "pagamentos",
+        .forEach((p) => list.push({ id: "n_nopay_" + p.id, icon: "🚫", tab: "carteira",
           title: "Vaga cancelada sem cobrança (simulado)",
           detail: `“${jobTitle(p.jobId)}” foi cancelada antes do pagamento simulado: nenhuma cobrança foi feita${p.creditAppliedCents ? " e o crédito reservado foi restaurado" : ""}.` }));
       db.payments.filter((p) => (p.companyId === me.id || p.freelancerId === me.id) && p.status.startsWith("liberado"))
-        .forEach((p) => list.push({ id: "n_pay_" + p.id, icon: "💸", tab: "pagamentos",
+        .forEach((p) => list.push({ id: "n_pay_" + p.id, icon: "💸", tab: "carteira",
           title: p.autoReleased ? "Diária liberada automaticamente (simulado)" : "Pagamento liberado (simulado)",
           detail: p.autoReleased
             ? `Sem confirmação em 48h, a diária de “${jobTitle(p.jobId)}” foi liberada ao freelancer (Pix simulado) e a taxa de 10% capturada.`
             : `Diária integral de “${jobTitle(p.jobId)}” liberada ao freelancer (Pix simulado); taxa de 10% paga pela empresa.` }));
       db.payments.filter((p) => p.companyId === me.id && p.status === "estornado_simulado")
-        .forEach((p) => list.push({ id: "n_refund_" + p.id, icon: "↩️", tab: "pagamentos",
+        .forEach((p) => list.push({ id: "n_refund_" + p.id, icon: "↩️", tab: "carteira",
           title: "Estorno realizado (simulado)",
-          detail: `“${jobTitle(p.jobId)}”: estorno registrado${p.creditGeneratedCents ? " e crédito gerado para a próxima vaga" : ""}. Veja o Financeiro.` }));
+          detail: `“${jobTitle(p.jobId)}”: estorno registrado${p.creditGeneratedCents ? " e crédito gerado para a próxima vaga" : ""}. Veja a Carteira.` }));
       const unread = db.messages.filter((m) => m.toId === me.id && !m.readAt);
       if (unread.length) list.push({ id: "n_msg_" + unread[unread.length - 1].id, icon: "💬", tab: "mensagens",
         title: "Mensagens não lidas", detail: `Você tem ${unread.length} mensagem(ns) não lida(s).` });
@@ -759,18 +938,17 @@ const STATUS = { aguardando_pagamento: "Aguardando pagamento (simulado)", aberta
 // Quebra diária + taxa de 10% (só da empresa) = total. Diária integral do freelancer.
 const feeOf = (dailyCents) => Math.round(dailyCents * 0.10);
 const breakdown = (dailyCents, feeCents, totalCents) =>
-  `Diária <strong>${money(dailyCents)}</strong> + taxa Meu Free (10%, só da empresa) <strong>${money(feeCents ?? feeOf(dailyCents))}</strong> = total <strong>${money(totalCents ?? dailyCents + feeOf(dailyCents))}</strong>`;
-const rulesHtml = `<div class="card"><h3>💰 Taxa, estorno e prazos — regras claras</h3>
+  `Diária <strong>${money(dailyCents)}</strong> · taxa 10% <strong>${money(feeCents ?? feeOf(dailyCents))}</strong> · total <strong>${money(totalCents ?? dailyCents + feeOf(dailyCents))}</strong>`;
+const rulesHtml = `<div class="card rules"><h3>Taxa, estorno e prazos</h3>
   <dl class="kv">
-    <dt>Taxa da plataforma</dt><dd>10% sobre a diária, paga <strong>só pela empresa</strong>. Ex.: diária de R$ 100,00 → taxa de R$ 10,00 → empresa paga R$ 110,00 e o freelancer recebe os R$ 100,00 integrais.</dd>
-    <dt>Pagamento simulado antes de publicar</dt><dd>Ao criar a vaga, a empresa confirma o <strong>pagamento simulado</strong> (diária + taxa de 10% − crédito, se houver) numa tela de Pix simulado. Só depois de confirmar a vaga é publicada e o total fica retido em escrow simulado. Cancelar antes de pagar não cobra nada e o crédito reservado volta. A taxa só é capturada quando um freelancer é aceito.</dd>
-    <dt>Vaga não preenchida</dt><dd>A empresa pode cancelar a vaga aberta e recebe <strong>estorno de 100%</strong> (diária + taxa).</dd>
-    <dt>Cancelamento antes do check-in</dt><dd>Diária estornada 100% para a empresa e a taxa vira <strong>crédito</strong> para a próxima vaga.</dd>
-    <dt>Falta do freelancer</dt><dd>Empresa registra a falta: diária estornada, taxa em crédito e a falta fica no histórico do freelancer.</dd>
-    <dt>Conclusão</dt><dd>O freelancer marca o serviço como concluído e a empresa tem <strong>48 horas</strong> para confirmar ou contestar. Sem resposta, a diária é liberada automaticamente (Pix simulado).</dd>
-    <dt>Contestação</dt><dd>Dentro das 48h, a empresa pode contestar com motivo: o pagamento fica congelado, o freelancer responde e as saídas são retirar a contestação (libera) ou o freelancer aceitar o estorno.</dd>
+    <dt>Taxa</dt><dd><strong>10% só da empresa.</strong> Diária de R$ 100 → empresa paga R$ 110; freelancer recebe R$ 100.</dd>
+    <dt>Publicar</dt><dd>Confirme o <strong>pagamento simulado</strong> para publicar. Cancelar antes: <strong>sem cobrança</strong>.</dd>
+    <dt>Não preencheu</dt><dd>Cancelar a vaga aberta: <strong>estorno de 100%</strong>.</dd>
+    <dt>Cancelou / faltou</dt><dd>Antes do check-in: diária estornada; taxa vira <strong>crédito</strong> na próxima vaga.</dd>
+    <dt>Conclusão</dt><dd>Empresa confirma ou contesta em <strong>48h</strong>. Sem resposta, libera automático.</dd>
+    <dt>Carteira</dt><dd>Saldo disponível pode ser sacado (simulado). Crédito de taxa só abate vagas.</dd>
   </dl>
-  <p class="muted small">Valores simulados neste protótipo — nenhum Pix real é feito. Em produção, o split diária/taxa é feito por PSP licenciado.</p></div>`;
+  <p class="muted small">Protótipo: nenhum Pix real. Em produção, PSP licenciado faz o split diária/taxa.</p></div>`;
 const statusLabel = (st) => STATUS[st] || String(st || "").replaceAll("_", " ");
 const emptyState = (icon, title, text) => `<div class="card empty"><span class="eic" aria-hidden="true">${icon}</span><h3>${title}</h3><p>${text}</p></div>`;
 const starsHtml = (n) => `<span class="rating" aria-label="${n} de 5 estrelas">${"★".repeat(n)}${"☆".repeat(5 - n)}</span>`;
@@ -805,35 +983,24 @@ function renderNav() {
 function viewAuth() {
   app.innerHTML = `
   <section class="hero">
-    <div>
-      <span class="badge">Pagamento retido até a entrega · Check-in por QR</span> <span class="badge teal">Taxa de 10% só da empresa · diária integral do freelancer</span>
-      <h1>Contrate freelancers com <span class="grad">segurança</span>, do anúncio ao pagamento.</h1>
-      <p class="muted">A empresa cria a vaga e confirma o <strong>pagamento simulado</strong> da diária + <strong>taxa de 10%</strong> (ex.: diária de R$ 100,00 + taxa de R$ 10,00 = R$ 110,00) antes de publicar; só então o total fica retido em escrow simulado e o freelancer recebe a diária integral. Vaga não preenchida pode ser cancelada com <strong>estorno de 100%</strong>.
-      Na chegada, o freelancer escaneia um <strong>QR code de uso único, válido por 5 minutos</strong>,
-      vinculado ao contrato dele — isso reduz fraude de presença e de identidade.</p>
+    <div class="hero-copy">
+      <span class="badge teal">Taxa de 10% só da empresa</span>
+      <h1>Contrate freelancers com <span class="grad">segurança</span>.</h1>
+      <p class="lead">Diária integral para o freelancer. Pagamento retido até a entrega e check-in por QR.</p>
+      <div class="chips" aria-label="Resumo">
+        <span>💰 Diária R$ 100 → empresa paga R$ 110</span>
+        <span>↩️ Não preencheu: estorno de 100%</span>
+        <span>📷 QR de uso único · 5 min</span>
+      </div>
       <div class="steps" aria-label="Como funciona">
-        <div class="step"><b>1</b><strong>Publique ou candidate-se</strong><br/><span class="muted small">Empresa com CNPJ; freelancer com CPF ou CNPJ.</span></div>
-        <div class="step"><b>2</b><strong>Pague (simulado) e publique</strong><br/><span class="muted small">Pagamento simulado de diária + taxa de 10% (só da empresa); total retido em escrow simulado até a entrega.</span></div>
-        <div class="step"><b>3</b><strong>Check-in por código</strong><br/><span class="muted small">Código MF- de uso único, válido por 5 minutos.</span></div>
-        <div class="step"><b>4</b><strong>Conclua e avalie</strong><br/><span class="muted small">Empresa confirma em até 48h (ou libera automático) e os dois se avaliam.</span></div>
+        <div class="step"><b>1</b><strong>Publique</strong><span>Empresa com CNPJ.</span></div>
+        <div class="step"><b>2</b><strong>Pague e publique</strong><span>Pagamento simulado retido.</span></div>
+        <div class="step"><b>3</b><strong>Check-in</strong><span>Código MF- na chegada.</span></div>
+        <div class="step"><b>4</b><strong>Receba</strong><span>Confirmação em até 48h.</span></div>
       </div>
-      <div class="card" style="margin-top:16px">
-        <h3>Segurança: o que é demonstração e o que é projeto completo</h3>
-        ${DEMO ? `<p class="muted" style="margin:0 0 6px"><strong>Nesta demonstração:</strong> os dados ficam só neste navegador
-        (localStorage), o pagamento é um escrow <strong>simulado</strong> e as contas são de teste — <strong>não use dados reais</strong>.
-        Valem aqui as regras do produto: empresa só com CNPJ, freelancer com CPF ou CNPJ (dígitos verificadores
-        validados), documento mascarado e código de check-in MF- de uso único, válido por 5 minutos.</p>
-        <p class="muted" style="margin:0"><strong>No projeto completo</strong> (frontend e backend separados, fora desta página):
-        senhas com hash scrypt + salt, token assinado com expiração, rate-limit no login, QR assinado anti-replay
-        e trilha de auditoria. Produção ainda exige KYC, 2FA, Pix via PSP licenciado e LGPD.</p>`
-        : `<p class="muted" style="margin:0 0 6px"><strong>Neste protótipo</strong> (frontend e backend separados):
-        senhas com hash scrypt + salt, token assinado com expiração, rate-limit no login, QR assinado anti-replay,
-        documento mascarado e trilha de auditoria. Empresa só com CNPJ; freelancer com CPF ou CNPJ.</p>
-        <p class="muted" style="margin:0">Ainda <strong>não é produção</strong>: dados em memória no servidor,
-        pagamento em escrow <strong>simulado</strong> e contas de teste — <strong>não use dados reais</strong>.
-        Produção exige KYC, 2FA, Pix via PSP licenciado e LGPD.</p>`}
-      </div>
-      <div style="margin-top:16px">${rulesHtml}</div>
+      <p class="muted small hero-note">${DEMO
+        ? "<strong>Demonstração:</strong> dados só neste navegador, escrow simulado. Não use dados reais."
+        : "<strong>Protótipo:</strong> escrow simulado e dados em memória. Não use dados reais."}</p>
     </div>
     <div class="card">
       <div class="seg" role="tablist">
@@ -884,14 +1051,14 @@ function saveSession() { localStorage.setItem("session", JSON.stringify(session)
 
 /* ---------------- Dashboards ---------------- */
 const TABS = {
-  empresa: [["inicio", "Visão geral"], ["vagas", "Minhas vagas"], ["publicar", "Publicar vaga"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos e QR"], ["pagamentos", "Financeiro"], ["mensagens", "Mensagens"], ["notificacoes", "Notificações"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras e taxa"]],
-  freelancer: [["inicio", "Visão geral"], ["vagas", "Vagas disponíveis"], ["candidaturas", "Minhas candidaturas"], ["contratos", "Contratos e check-in"], ["pagamentos", "Financeiro"], ["mensagens", "Mensagens"], ["notificacoes", "Notificações"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras e taxa"]],
+  empresa: [["inicio", "Início"], ["vagas", "Minhas vagas"], ["publicar", "Publicar"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos"], ["carteira", "Carteira"], ["mensagens", "Mensagens"], ["notificacoes", "Avisos"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras"]],
+  freelancer: [["inicio", "Início"], ["vagas", "Vagas"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos"], ["carteira", "Carteira"], ["mensagens", "Mensagens"], ["notificacoes", "Avisos"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras"]],
 };
-const BOTTOM = [["inicio", "🏠", "Início"], ["vagas", "💼", "Vagas"], ["contratos", "📷", "Contratos"], ["mensagens", "💬", "Mensagens"], ["perfil", "👤", "Perfil"]];
+const BOTTOM = [["inicio", "🏠", "Início"], ["vagas", "💼", "Vagas"], ["contratos", "📷", "Contratos"], ["carteira", "👛", "Carteira"], ["perfil", "👤", "Perfil"]];
 async function viewDashboard() {
   const role = session.user.role;
   app.innerHTML = `<div class="dashhead"><span class="avatar big" aria-hidden="true">${esc(initials(session.user.name))}</span>
-    <div><h1>${role === "empresa" ? "Dashboard da empresa" : "Área do freelancer"}</h1>
+    <div><h1>${role === "empresa" ? "Empresa" : "Freelancer"}</h1>
     <p class="muted" style="margin:4px 0 0">${esc(session.user.name)} · ${esc(session.user.documentType || "Documento")} ${esc(session.user.documentMasked || "")}</p></div></div>
     <nav class="tabs" aria-label="Seções">${TABS[role].map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}" ${tab === id ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>
     <section id="panel"><p class="muted">Carregando…</p></section>
@@ -905,44 +1072,43 @@ async function viewDashboard() {
     if (tab === "publicar") return panelPublicar(panel);
     if (tab === "candidaturas") return panelCandidaturas(panel, role);
     if (tab === "contratos") return panelContratos(panel, role);
-    if (tab === "pagamentos") return panelPagamentos(panel, role);
+    if (tab === "carteira" || tab === "pagamentos") return panelCarteira(panel, role);
     if (tab === "mensagens") return panelMensagens(panel);
     if (tab === "notificacoes") return panelNotificacoes(panel);
     if (tab === "avaliacoes") return panelAvaliacoes(panel);
     if (tab === "perfil") return panelPerfil(panel, role);
-    if (tab === "regras") { panel.innerHTML = `<h2>Regras e taxa</h2>${rulesHtml}`; return; }
+    if (tab === "regras") { panel.innerHTML = `<h2>Regras</h2>${rulesHtml}`; return; }
   } catch (e) { panel.innerHTML = `<div class="card">${esc(e.message)}</div>`; }
 }
 
 async function panelInicio(panel, role) {
-  const [d, notif] = await Promise.all([api("/api/dashboard"), api("/api/notifications").catch(() => ({ notifications: [] }))]);
+  const [d, notif, wallet] = await Promise.all([
+    api("/api/dashboard"),
+    api("/api/notifications").catch(() => ({ notifications: [] })),
+    api("/api/wallet").catch(() => null),
+  ]);
+  const available = wallet?.balances?.availableCents || 0;
   panel.innerHTML = `<div class="stats">
-    <div class="card stat"><span class="muted">${role === "empresa" ? "Vagas abertas" : "Vagas disponíveis"}</span><b>${d.openJobs}</b></div>
-    <div class="card stat"><span class="muted">Candidaturas</span><b>${d.applications}</b></div>
+    <div class="card stat"><span class="muted">👛 Disponível p/ saque</span><b>${money(available)}</b></div>
+    <div class="card stat"><span class="muted">🔒 Retido (simulado)</span><b>${money(d.paymentsHeldCents)}</b></div>
+    <div class="card stat"><span class="muted">${role === "empresa" ? "Vagas abertas" : "Vagas"}</span><b>${d.openJobs}</b></div>
     <div class="card stat"><span class="muted">Contratos ativos</span><b>${d.activeContracts}</b></div>
-    <div class="card stat"><span class="muted">Retido em escrow (simulado)</span><b>${money(d.paymentsHeldCents)}</b></div>
-    <div class="card stat"><span class="muted">Mensagens não lidas</span><b>${d.messages}</b></div></div>
-    ${role === "empresa" && d.pendingPayments ? `<div class="card" style="border-color:#f3d9a4;background:#fffaf0"><h3>🧾 ${d.pendingPayments} vaga(s) aguardando pagamento simulado</h3>
-      <p class="muted" style="margin:0 0 12px">Elas ainda não estão visíveis para freelancers. Confirme o pagamento simulado para publicar, ou cancele sem cobrança.</p>
-      <button class="secondary" data-goto="vagas">Ver minhas vagas</button></div>` : ""}
-    ${notif.notifications.length ? `<div class="card" style="border-color:#f3d9a4;background:#fffaf0"><h3>🔔 ${notif.notifications.length} aviso(s) para você</h3>
-      <p class="muted" style="margin:0 0 12px">${esc(notif.notifications[0].title)} — ${esc(notif.notifications[0].detail)}</p>
-      <button class="secondary" data-goto="notificacoes">Ver notificações</button></div>` : ""}
+    <div class="card stat"><span class="muted">Mensagens novas</span><b>${d.messages}</b></div></div>
+    ${role === "empresa" && d.pendingPayments ? `<div class="card alert"><h3>🧾 ${d.pendingPayments} vaga(s) aguardando pagamento</h3>
+      <p class="muted">Ainda não estão visíveis. Pague (simulado) ou cancele sem cobrança.</p>
+      <button class="secondary" data-goto="vagas">Ver vagas</button></div>` : ""}
+    ${notif.notifications.length ? `<div class="card alert"><h3>🔔 ${notif.notifications.length} aviso(s)</h3>
+      <p class="muted clamp2">${esc(notif.notifications[0].title)} — ${esc(notif.notifications[0].detail)}</p>
+      <button class="secondary" data-goto="notificacoes">Ver avisos</button></div>` : ""}
     <div class="quick">
       ${role === "empresa"
-        ? `<button data-goto="publicar"><strong>➕ Publicar vaga</strong><span>Anuncie um serviço em minutos.</span></button>
-           <button data-goto="candidaturas"><strong>📥 Candidaturas</strong><span>Aceite um freelancer para iniciar o contrato.</span></button>`
-        : `<button data-goto="vagas"><strong>💼 Ver vagas</strong><span>Encontre serviços abertos para você.</span></button>
-           <button data-goto="contratos"><strong>📷 Fazer check-in</strong><span>Use o código MF- da empresa na chegada.</span></button>`}
-      <button data-goto="pagamentos"><strong>💰 Financeiro</strong><span>Valores retidos e liberados (simulados).</span></button>
-      <button data-goto="perfil"><strong>👤 Meu perfil</strong><span>Conta, documento mascarado e reputação.</span></button>
-    </div>
-    <div class="card"><h3>Como funciona</h3><ol class="muted" style="line-height:1.8">
-      <li>Empresa cria a vaga e confirma o <strong>pagamento simulado</strong> de diária + taxa de 10% (só dela) para publicar; o total fica retido em escrow simulado. Cancelar antes de pagar = sem cobrança; vaga publicada e não preenchida: cancelar = <strong>estorno de 100%</strong>.</li>
-      <li>Freelancer se candidata; ao aceitar, a taxa é capturada e o contrato começa aguardando check-in.</li>
-      <li>Na chegada, a empresa mostra o <strong>QR de check-in</strong> e o freelancer escaneia para iniciar.</li>
-      <li>Freelancer marca concluído; a empresa confirma ou contesta em <strong>48h</strong> (sem resposta, libera automático). Diária integral vai ao freelancer (Pix simulado) e os dois se avaliam.</li></ol></div>
-    ${rulesHtml}`;
+        ? `<button data-goto="publicar"><strong>➕ Publicar vaga</strong><span>Diária + taxa de 10%.</span></button>
+           <button data-goto="candidaturas"><strong>📥 Candidaturas</strong><span>Aceite e inicie o contrato.</span></button>`
+        : `<button data-goto="vagas"><strong>💼 Ver vagas</strong><span>Serviços abertos para você.</span></button>
+           <button data-goto="contratos"><strong>📷 Check-in</strong><span>Código MF- na chegada.</span></button>`}
+      <button data-goto="carteira"><strong>👛 Carteira</strong><span>Saldos, extrato e saque.</span></button>
+      <button data-goto="perfil"><strong>👤 Perfil</strong><span>Conta e reputação.</span></button>
+    </div>`;
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });
 }
 
@@ -1009,10 +1175,8 @@ function bindJobButtons(panel) {
 async function panelPublicar(panel) {
   const finance = await api("/api/finance").catch(() => null);
   const credit = finance?.totals?.creditBalanceCents || 0;
-  panel.innerHTML = `<div class="card" style="max-width:640px"><h2>Anunciar vaga</h2>
-    <p class="muted">Você paga a diária + <strong>taxa de 10%</strong> do Meu Free. O freelancer recebe a diária integral.
-    Ao continuar, você confirma o <strong>pagamento simulado</strong> e só então a vaga é publicada, com o total retido
-    (escrow simulado). Se a vaga não for preenchida, cancele e receba <strong>estorno de 100%</strong>.</p>
+  panel.innerHTML = `<div class="card form-card"><h2>Publicar vaga</h2>
+    <p class="muted">Diária integral do freelancer + <strong>taxa de 10%</strong>. Pague (simulado) para publicar.</p>
     ${credit ? `<p class="badge teal">🎟️ Crédito disponível: ${money(credit)} — será abatido automaticamente desta vaga.</p>` : ""}
     <label for="jTitle">Título</label><input id="jTitle" placeholder="Ex.: Instalação de ar-condicionado" />
     <label for="jCategory">Categoria</label><input id="jCategory" placeholder="Ex.: Manutenção" />
@@ -1054,8 +1218,7 @@ function panelPagamento(panel, job) {
   panel.innerHTML = `<div class="card paycard">
     <span class="badge warn">🧾 Pagamento simulado — nenhum Pix real é feito ${DEMO ? "nesta demonstração" : "neste protótipo"}</span>
     <h2 style="margin-top:12px">Confirme o pagamento para publicar a vaga</h2>
-    <p class="muted">“${esc(job.title)}” ainda <strong>não está visível</strong> para freelancers.
-    ${charged > 0 ? "Confira os valores e confirme o pagamento simulado abaixo." : "Seu crédito cobre todo o total: é só confirmar a publicação, sem cobrança."}</p>
+    <p class="muted clamp2" title="${esc(job.title)}">“${esc(job.title)}” ainda <strong>não está visível</strong>. ${charged > 0 ? "Confirme para publicar." : "Crédito cobre tudo: confirme sem cobrança."}</p>
     <dl class="kv paykv">
       <dt>Diária do freelancer (integral)</dt><dd>${money(daily)}</dd>
       <dt>Taxa Meu Free (10%, só da empresa)</dt><dd>${money(fee)}</dd>
@@ -1064,9 +1227,7 @@ function panelPagamento(panel, job) {
     </dl>
     ${charged > 0 ? `<div class="fakqr" role="img" aria-label="QR code Pix simulado de demonstração"><span>QR Pix<br/>SIMULADO</span></div>
     <p class="muted small" style="text-align:center">Código Pix simulado (fictício, não pague de verdade):<br/><code>${esc(code)}</code></p>` : ""}
-    <p class="muted small">Ao confirmar, o total de ${money(total)} fica retido em escrow simulado e a vaga é publicada.
-    Se cancelar agora, <strong>nenhuma cobrança é feita</strong>${creditApplied ? " e o crédito reservado é restaurado" : ""}.
-    Em produção, esta etapa seria um Pix real via PSP licenciado, confirmado por webhook.</p>
+    <p class="muted small">Confirmar retém ${money(total)} (simulado) e publica. Cancelar: <strong>sem cobrança</strong>${creditApplied ? ", crédito restaurado" : ""}.</p>
     <div class="row" style="margin-top:16px">
       <button id="confirmPayBtn" style="flex:1">${charged > 0 ? `Confirmar pagamento simulado de ${money(charged)}` : "Confirmar publicação (crédito cobre tudo)"}</button>
       <button class="secondary" id="cancelPayBtn">Cancelar sem cobrança</button>
@@ -1222,37 +1383,90 @@ async function panelContratos(panel, role) {
   });
 }
 
-async function panelPagamentos(panel, role) {
-  const { totals, payments } = await api("/api/finance");
-  panel.innerHTML = `<h2>Financeiro <span class="badge warn">escrow simulado</span></h2>
-  <p class="muted">Taxa de 10% paga só pela empresa; o freelancer recebe a diária integral. Valores calculados dos contratos, sem dinheiro real.</p>
-  <div class="stats">
-    <div class="card stat"><span class="muted">🔒 Retido em escrow (diária + taxa)</span><b>${money(totals.heldCents)}</b><span class="muted small">${totals.heldCount} pagamento(s) aguardando conclusão</span></div>
-    ${totals.pendingPaymentCount ? `<div class="card stat"><span class="muted">🧾 Aguardando pagamento simulado</span><b>${money(totals.pendingPaymentCents || 0)}</b><span class="muted small">${totals.pendingPaymentCount} vaga(s) ainda não publicada(s) — não conta como retido</span></div>` : ""}
-    <div class="card stat"><span class="muted">✅ Diária liberada ao freelancer</span><b>${money(totals.releasedCents)}</b><span class="muted small">${totals.releasedCount} serviço(s) concluído(s) · Pix simulado</span></div>
-    <div class="card stat"><span class="muted">🏷️ Taxa capturada (10%)</span><b>${money(totals.feeCapturedCents || 0)}</b><span class="muted small">paga pela empresa, sem reduzir a diária</span></div>
-    <div class="card stat"><span class="muted">↩️ Estornado à empresa</span><b>${money(totals.refundedCents || 0)}</b><span class="muted small">${totals.refundedCount || 0} estorno(s)</span></div>
-    ${role === "empresa" ? `<div class="card stat"><span class="muted">🎟️ Crédito disponível</span><b>${money(totals.creditBalanceCents || 0)}</b><span class="muted small">abate automaticamente a próxima vaga</span></div>` : ""}
-    <div class="card stat"><span class="muted">🧾 Total movimentado</span><b>${money(totals.movedCents)}</b><span class="muted small">${totals.count} registro(s) ${DEMO ? "nesta demonstração" : "neste protótipo"}</span></div>
+async function panelCarteira(panel, role) {
+  const [wallet, finance] = await Promise.all([api("/api/wallet"), api("/api/finance")]);
+  const b = wallet.balances;
+  const signed = (cents) => `${cents < 0 ? "− " : "+ "}${money(Math.abs(cents))}`;
+  const cards = [
+    ["👛 Disponível p/ saque", b.availableCents, ""],
+    ["🔒 Retido em escrow", b.heldCents, `${b.heldCount} contrato(s)`],
+    ...(role === "empresa" ? [
+      ["🧾 Aguardando pagamento", b.pendingPaymentCents, `${b.pendingPaymentCount} vaga(s)`],
+      ["🎟️ Crédito p/ vagas", b.creditBalanceCents, "não sacável"],
+    ] : []),
+    ...(b.disputeCents ? [["⚠️ Em disputa", b.disputeCents, "congelado"]] : []),
+    ["💸 Já sacado", b.withdrawnCents, "simulado"],
+  ];
+  panel.innerHTML = `<div class="row spread"><h2>Carteira</h2><span class="badge warn">simulação · sem Pix real</span></div>
+  <div class="stats wallet-stats">
+    ${cards.map(([label, value, note]) => `<div class="card stat"><span class="muted">${label}</span><b>${money(value)}</b>${note ? `<span class="muted small">${note}</span>` : ""}</div>`).join("")}
   </div>
-  <div class="grid">${payments.map((p) => `<article class="card hover">
-    <span class="badge ${p.status.startsWith("liberado") ? "ok" : p.status === "cancelado_sem_cobranca" ? "bad" : "warn"}">${esc(statusLabel(p.status))}</span>
-    <h3 style="margin-top:10px">${esc(p.jobTitle || "Serviço")}</h3>
-    <p class="muted">${role === "empresa" ? `Para: ${esc(p.freelancerName || "")}` : `De: ${esc(p.companyName || "")}`}</p>
-    <span class="price">${money(p.dailyCents ?? p.amountCents)} <span class="muted small">diária integral</span></span>
-    <p class="muted small">${breakdown(p.dailyCents ?? p.amountCents, p.feeCents, p.totalCents)}${p.creditAppliedCents ? `<br/>Crédito aplicado: ${money(p.creditAppliedCents)} · cobrado (simulado): ${money(p.chargedCents)}` : ""}${p.refundedCents ? `<br/>Estornado: ${money(p.refundedCents)}` : ""}${p.creditGeneratedCents ? `<br/>Crédito gerado: ${money(p.creditGeneratedCents)}` : ""}${p.feeCapturedCents ? `<br/>Taxa capturada: ${money(p.feeCapturedCents)}` : ""}</p>
-    <p class="muted">${p.status === "aguardando_pagamento_simulado" ? `Aguardando o pagamento simulado de ${money(p.chargedCents)} para publicar a vaga — nada foi cobrado nem retido ainda.`
-      : p.status === "cancelado_sem_cobranca" ? "Cancelado antes do pagamento: nenhuma cobrança foi feita e o crédito reservado foi restaurado."
-      : p.releasedAt ? `Diária liberada em ${new Date(p.releasedAt).toLocaleString("pt-BR")}${p.autoReleased ? " (automática, após 48h)" : ""}` : p.refundedAt ? `Estornado em ${new Date(p.refundedAt).toLocaleString("pt-BR")}` : "Retido até a conclusão do serviço."}</p>
-  </article>`).join("") || emptyState("💰", "Nenhum movimento ainda", "Quando um contrato for criado, o valor retido aparece aqui.")}</div>
-  <p class="muted">Valores simulados, calculados a partir dos contratos ${DEMO ? "desta demonstração" : "deste protótipo"}. Em produção, o dinheiro fica com um PSP licenciado (Pix/cartão com split), nunca na conta da plataforma sem autorização do Banco Central.</p>`;
+  <div class="wallet-grid">
+    <section class="card form-card" aria-labelledby="withdrawTitle">
+      <h3 id="withdrawTitle">Sacar saldo</h3>
+      <p class="muted small">Saque <strong>simulado</strong>. Em produção, a chave Pix precisa ser do titular verificado (KYC).</p>
+      <label for="wAmount">Valor (R$)</label>
+      <input id="wAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0,00" ${b.availableCents ? "" : "disabled"} />
+      <label for="wPix">Chave Pix</label>
+      <input id="wPix" autocomplete="off" placeholder="E-mail, telefone, CPF/CNPJ ou aleatória" ${b.availableCents ? "" : "disabled"} />
+      <p class="muted small" id="wSummary" aria-live="polite">${b.availableCents ? `Disponível: ${money(b.availableCents)}.` : "Sem saldo disponível para saque."}</p>
+      <button id="withdrawBtn" ${b.availableCents ? "" : "disabled"}>Confirmar saque simulado</button>
+    </section>
+    <section class="card" aria-labelledby="txTitle">
+      <h3 id="txTitle">Extrato</h3>
+      <div class="tx-list">
+      ${wallet.transactions.map((t) => `<div class="tx">
+        <div class="tx-main"><strong class="clamp1" title="${esc(t.label)}">${esc(t.label)}</strong>
+        <span class="muted small clamp1" title="${esc(t.jobTitle || "")}">${t.jobTitle ? esc(t.jobTitle) + " · " : ""}${new Date(t.at).toLocaleString("pt-BR")}</span></div>
+        <strong class="${t.amountCents < 0 ? "neg" : "pos"}">${signed(t.amountCents)}</strong></div>`).join("")
+        || `<p class="muted">Nenhuma movimentação ainda.</p>`}
+      </div>
+    </section>
+  </div>
+  ${wallet.withdrawals.length ? `<h3 class="section-title">Saques</h3>
+    <div class="grid">${wallet.withdrawals.map((w) => `<article class="card">
+      <span class="badge ok">Concluído (simulação)</span>
+      <p class="price">${money(w.amountCents)}</p>
+      <p class="muted small">Pix ${esc(w.pixKeyType)} ${esc(w.pixKeyMasked)} · ${new Date(w.createdAt).toLocaleString("pt-BR")}</p>
+    </article>`).join("")}</div>` : ""}
+  <h3 class="section-title">Contratos e retenções</h3>
+  <div class="grid">${finance.payments.map((pay) => `<article class="card hover">
+    <span class="badge ${pay.status.startsWith("liberado") ? "ok" : pay.status === "cancelado_sem_cobranca" ? "bad" : "warn"}">${esc(statusLabel(pay.status))}</span>
+    <h3 class="clamp2" title="${esc(pay.jobTitle || "Serviço")}">${esc(pay.jobTitle || "Serviço")}</h3>
+    <p class="muted clamp1">${role === "empresa" ? `Para: ${esc(pay.freelancerName || "—")}` : `De: ${esc(pay.companyName || "—")}`}</p>
+    <span class="price">${money(pay.dailyCents ?? pay.amountCents)} <span class="muted small">diária integral</span></span>
+    <p class="muted small">${breakdown(pay.dailyCents ?? pay.amountCents, pay.feeCents, pay.totalCents)}</p>
+  </article>`).join("") || emptyState("👛", "Nada por aqui ainda", "Contratos e retenções aparecem aqui.")}</div>`;
+  const amountEl = document.getElementById("wAmount");
+  const pixEl = document.getElementById("wPix");
+  const summary = document.getElementById("wSummary");
+  const updateSummary = () => {
+    const cents = Math.round(Number(amountEl.value) * 100);
+    summary.textContent = cents > 0
+      ? `Você saca ${money(cents)} (simulado)${pixEl.value.trim() ? ` para a chave informada` : ""}. Restam ${money(Math.max(0, b.availableCents - cents))}.`
+      : `Disponível: ${money(b.availableCents)}.`;
+  };
+  amountEl?.addEventListener("input", updateSummary);
+  pixEl?.addEventListener("input", updateSummary);
+  document.getElementById("withdrawBtn")?.addEventListener("click", async () => {
+    const amountCents = Math.round(Number(amountEl.value) * 100);
+    const pixKey = pixEl.value.trim();
+    if (!amountCents || amountCents <= 0) return toast("Informe um valor maior que zero.");
+    if (amountCents > b.availableCents) return toast("Valor acima do saldo disponível.");
+    if (!pixKey) return toast("Informe a chave Pix.");
+    if (!confirm(`Confirmar saque simulado de ${money(amountCents)}?\nNenhum Pix real será enviado.`)) return;
+    try {
+      await post("/api/wallet/withdraw", { amountCents, pixKey });
+      toast("Saque simulado concluído e registrado no extrato.");
+      render();
+    } catch (e) { toast(e.message); }
+  });
 }
 
 async function panelNotificacoes(panel) {
   const { notifications } = await api("/api/notifications");
-  panel.innerHTML = `<div class="row spread"><h2>Notificações</h2>
+  panel.innerHTML = `<div class="row spread"><h2>Avisos</h2>
     ${notifications.length ? `<button class="secondary" id="markAllRead">Marcar todas como lidas</button>` : ""}</div>
-    <p class="muted">Avisos gerados a partir do estado atual da sua conta. Avisos lidos não voltam a aparecer.</p>
     ${notifications.map((n) => `<div class="notif"><span class="nic" aria-hidden="true">${n.icon}</span>
       <div style="flex:1"><strong>${esc(n.title)}</strong><br/><span class="muted">${esc(n.detail)}</span></div>
       <span class="row"><button class="secondary" data-open="${esc(n.id)}" data-goto="${esc(n.tab)}">Abrir</button>
@@ -1343,16 +1557,14 @@ async function panelPerfil(panel, role) {
         ${role === "empresa" ? `<dt>Crédito disponível</dt><dd>${money(stats.creditBalanceCents || 0)} <span class="muted small">abate a próxima vaga</span></dd>` : ""}
         ${role === "freelancer" ? `<dt>Faltas registradas</dt><dd>${stats.noShows || 0}</dd>` : ""}
       </dl>
-      <div class="row"><button class="secondary" data-goto="pagamentos">Ver financeiro</button>
+      <div class="row"><button class="secondary" data-goto="carteira">Carteira</button>
       <button class="secondary" data-goto="avaliacoes">Ver avaliações</button>
-      <button class="secondary" data-goto="regras">Regras e taxa</button></div></div>
-    <div class="card"><h3>🔒 Segurança da conta</h3>
+      <button class="secondary" data-goto="regras">Regras</button></div></div>
+    <div class="card"><h3>🔒 Segurança</h3>
       <ul class="clean muted">
-        <li>${role === "empresa" ? "Empresa somente com CNPJ" : "Freelancer com CPF ou CNPJ"} — dígitos verificadores validados no cadastro.</li>
-        <li>Check-in com código MF- de uso único, válido por 5 minutos.</li>
-        <li>Pagamento simulado antes de publicar: diária + taxa de 10% (só da empresa) retidas em escrow simulado; diária integral ao freelancer.</li>
-        <li>Vaga não preenchida: estorno de 100%. Confirmação em até 48h ou liberação automática.</li>
-        <li>${DEMO ? "Nesta demo os dados ficam só neste navegador; não use dados reais." : "Dados em memória no servidor e escrow simulado; não use dados reais."}</li>
+        <li>${role === "empresa" ? "Empresa só com CNPJ" : "Freelancer com CPF ou CNPJ"}.</li>
+        <li>Documento mascarado; check-in MF- de uso único (5 min).</li>
+        <li>${DEMO ? "Demo: dados só neste navegador." : "Protótipo: dados em memória."} Não use dados reais.</li>
       </ul></div>
   </div>`;
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });

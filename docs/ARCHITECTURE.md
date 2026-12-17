@@ -16,6 +16,7 @@
 | Taxa de 10% só da empresa; vaga nasce aguardando pagamento simulado e só publica após confirmar | Diária integral atrai freelancer; a etapa de pagamento espelha o fluxo real e evita vaga publicada sem retenção; cancelar antes de pagar não cobra nada | Pix real via PSP licenciado com webhook assinado confirmando antes de publicar, expiração do QR, split (diária/freelancer, taxa/plataforma), nota e impostos só sobre a taxa |
 | Crédito reservado na criação, consumido na confirmação do pagamento | Evita o mesmo crédito abater duas vagas pendentes; cancelar sem pagar restaura o saldo | Ledger financeiro auditável com reserva/consumo/liberação transacionais |
 | Crédito da empresa em vez de capturar taxa em cancelamento | Empresa não perde a taxa sem serviço e volta a publicar; crédito abate a próxima vaga automaticamente | Ledger financeiro auditável, expiração de crédito definida em termos |
+| Carteira derivada do estado (saldos/extrato calculados; só saques são registros novos) | Sem ledger duplicado no protótipo; disponível = liberado/estornado − saques, crédito de taxa não sacável | Conta de pagamento em PSP licenciado + ledger auditável; saque Pix real com KYC, limites e antifraude |
 | Checkout + confirmação em 48h com liberação automática | Freelancer não fica refém de empresa que some; contestação congela dentro do prazo | Job agendado/fila (hoje: avaliação preguiçosa), mediação admin, evidências da disputa |
 
 ## Fluxo principal
@@ -40,6 +41,7 @@ Freelancer marca concluído (checkout) ─► Empresa confirma em 48h ─► Di�
 `contracts(id, job_id FK, company_id FK, freelancer_id FK, status, checkin_at, checkout_at, confirm_deadline_at, completed_at, cancelled_by, dispute_reason, dispute_response)`
 `payments(id, job_id FK, contract_id FK nullable, daily_cents, fee_cents, total_cents, credit_applied_cents, charged_cents, refunded_cents, credit_generated_cents, released_cents, fee_captured_cents, status, fee_status, simulated_pix_code, psp_reference, idempotency_key unique, paid_at, released_at, refunded_at)` — status inclui `aguardando_pagamento_simulado` e `cancelado_sem_cobranca`
 `credits(id, company_id FK, amount_cents, remaining_cents, source, created_at)` — ledger de créditos da empresa
+`withdrawals(id, user_id FK, amount_cents, pix_key_type, pix_key_masked, status, psp_reference, idempotency_key unique, created_at)` — saques (simulados no protótipo)
 `messages(id, from_id FK, to_id FK, body, created_at, read_at)`
 `reviews(id, contract_id FK, from_id FK, to_id FK, rating 1-5, comment, created_at, unique(contract_id, from_id))`
 `read_notifications(user_id FK, notification_id, read_at, PK(user_id, notification_id))`

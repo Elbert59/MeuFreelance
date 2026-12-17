@@ -2,7 +2,7 @@ import http from "node:http";
 import QRCode from "qrcode";
 import { db, audit, publicUser } from "./store.js";
 import { issueToken, verifyToken, hashPassword, verifyPassword, newId, newNonce } from "./security.js";
-import { validateDocumentForRole, isEmail, strongPassword } from "./validation.js";
+import { validateDocumentForRole, isEmail, strongPassword, pixKeyType, maskPixKey } from "./validation.js";
 
 const PORT = Number(process.env.PORT || 3333);
 const ALLOWED_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173").split(",");
@@ -185,6 +185,70 @@ function profileStats(user) {
   };
 }
 
+
+// ---------- Carteira virtual (saldos, extrato e saque SIMULADO) ----------
+// Regra de saldos (documentada no README):
+// - Freelancer: disponível = diárias liberadas − saques simulados.
+// - Empresa: disponível = estornos recebidos (diária/total devolvido) − saques.
+//   O crédito de taxa NÃO é sacável: abate a próxima vaga (política vigente).
+// - Retido = escrow simulado em andamento; disputa e aguardando pagamento
+//   aparecem separados e não entram no disponível.
+// Produção: saldo real só existe em conta de pagamento de PSP licenciado;
+// a plataforma nunca custodia dinheiro sem autorização do Banco Central.
+function walletView(user) {
+  const payments = [...db.payments.values()]
+    .filter((p) => p.companyId === user.id || p.freelancerId === user.id);
+  const withdrawals = db.withdrawals.filter((w) => w.userId === user.id);
+  const sum = (list, f) => list.reduce((x, p) => x + (f(p) || 0), 0);
+  const held = payments.filter((p) => p.status.startsWith("retido"));
+  const disputeIds = new Set([...db.contracts.values()].filter((c) => c.status === "em_disputa").map((c) => c.id));
+  const disputed = payments.filter((p) => disputeIds.has(p.contractId));
+  const pendingPay = payments.filter((p) => p.status === "aguardando_pagamento_simulado");
+  const withdrawnCents = sum(withdrawals, (w) => w.amountCents);
+  const earnedCents = user.role === "freelancer"
+    ? sum(payments.filter((p) => p.status.startsWith("liberado")), (p) => p.releasedCents ?? p.dailyCents)
+    : sum(payments.filter((p) => p.status === "estornado_simulado"), (p) => p.refundedCents);
+  const jobTitle = (p) => db.jobs.get(p.jobId || db.contracts.get(p.contractId)?.jobId)?.title || "Serviço";
+  const tx = [];
+  const add = (at, type, label, amountCents, p) => { if (at && amountCents) tx.push({
+    id: `${type}_${p?.id || at}`, at, type, label, amountCents, jobTitle: p ? jobTitle(p) : null }); };
+  for (const p of payments) {
+    if (user.role === "empresa") {
+      add(p.paidAt, "pagamento_vaga", "Pagamento da vaga (simulado)", -p.chargedCents, p);
+      if (p.creditAppliedCents) add(p.paidAt, "credito_usado", "Crédito usado na vaga", p.creditAppliedCents, p);
+      add(p.refundedAt, "estorno", "Estorno recebido (simulado)", p.refundedCents, p);
+      add(p.creditGeneratedAt, "credito_gerado", "Crédito gerado (abate próxima vaga)", p.creditGeneratedCents, p);
+      add(p.releasedAt, "taxa_capturada", "Taxa de 10% capturada", -p.feeCapturedCents, p);
+    } else {
+      add(p.releasedAt, "diaria_liberada", p.autoReleased ? "Diária liberada automática (48h)" : "Diária liberada", p.releasedCents, p);
+    }
+  }
+  for (const w of withdrawals) tx.push({ id: w.id, at: w.createdAt, type: "saque",
+    label: `Saque simulado · Pix ${w.pixKeyType} ${w.pixKeyMasked}`, amountCents: -w.amountCents, jobTitle: null });
+  tx.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return {
+    simulated: true,
+    balances: {
+      availableCents: Math.max(0, earnedCents - withdrawnCents),
+      heldCents: user.role === "empresa"
+        ? sum(held, (p) => p.totalCents ?? p.amountCents)
+        : sum(held, (p) => p.dailyCents ?? p.amountCents),
+      heldCount: held.length,
+      pendingPaymentCents: user.role === "empresa" ? sum(pendingPay, (p) => p.chargedCents) : 0,
+      pendingPaymentCount: user.role === "empresa" ? pendingPay.length : 0,
+      creditBalanceCents: user.role === "empresa" ? creditBalance(user.id) : 0,
+      creditReservedCents: user.role === "empresa" ? sum(pendingPay, (p) => p.creditAppliedCents) : 0,
+      disputeCents: user.role === "empresa"
+        ? sum(disputed, (p) => p.totalCents ?? p.amountCents)
+        : sum(disputed, (p) => p.dailyCents ?? p.amountCents),
+      withdrawnCents,
+      earnedCents,
+    },
+    transactions: tx,
+    withdrawals: withdrawals.map((w) => ({ ...w })).reverse(),
+  };
+}
+
 // Notificações derivadas do estado atual (sem inventar eventos), como na demo.
 // Ids estáveis por entidade permitem marcar como lida sem aviso eterno.
 function buildNotifications(user) {
@@ -275,23 +339,23 @@ function buildNotifications(user) {
       detail: `“${jobTitle(p.jobId)}” está aberta para candidaturas e o total está retido em escrow simulado.`,
     });
     if (p.companyId === user.id && p.status === "cancelado_sem_cobranca") list.push({
-      id: `n_nopay_${p.id}`, icon: "🚫", tab: "pagamentos", title: "Vaga cancelada sem cobrança (simulado)",
+      id: `n_nopay_${p.id}`, icon: "🚫", tab: "carteira", title: "Vaga cancelada sem cobrança (simulado)",
       detail: `“${jobTitle(p.jobId)}” foi cancelada antes do pagamento simulado: nenhuma cobrança foi feita${p.creditAppliedCents ? " e o crédito reservado foi restaurado" : ""}.`,
     });
     if ((p.companyId === user.id || p.freelancerId === user.id) && p.status.startsWith("liberado")) list.push({
-      id: `n_pay_${p.id}`, icon: "💸", tab: "pagamentos",
+      id: `n_pay_${p.id}`, icon: "💸", tab: "carteira",
       title: p.autoReleased ? "Diária liberada automaticamente (simulado)" : "Pagamento liberado (simulado)",
       detail: p.autoReleased
         ? `Sem confirmação em 48h, a diária de “${jobTitle(db.contracts.get(p.contractId)?.jobId || p.jobId)}” foi liberada ao freelancer (Pix simulado) e a taxa de 10% capturada.`
         : `Diária integral de “${jobTitle(db.contracts.get(p.contractId)?.jobId || p.jobId)}” liberada ao freelancer (Pix simulado); taxa de 10% paga pela empresa.`,
     });
     if (p.companyId === user.id && p.status === "estornado_simulado") list.push({
-      id: `n_refund_${p.id}`, icon: "↩️", tab: "pagamentos", title: "Estorno realizado (simulado)",
-      detail: `“${jobTitle(p.jobId)}”: estorno de ${p.refundedCents} centavos${p.creditGeneratedCents ? ` e crédito de ${p.creditGeneratedCents} centavos para a próxima vaga` : ""}. Veja o Financeiro.`,
+      id: `n_refund_${p.id}`, icon: "↩️", tab: "carteira", title: "Estorno realizado (simulado)",
+      detail: `“${jobTitle(p.jobId)}”: estorno de ${p.refundedCents} centavos${p.creditGeneratedCents ? ` e crédito de ${p.creditGeneratedCents} centavos para a próxima vaga` : ""}. Veja a Carteira.`,
     });
     if (p.companyId === user.id && p.creditGeneratedCents > 0 && p.status !== "estornado_simulado") list.push({
-      id: `n_credit_${p.id}`, icon: "🎟️", tab: "pagamentos", title: "Crédito gerado (simulado)",
-      detail: `Você recebeu crédito para abater na próxima vaga. Veja o saldo no Financeiro.`,
+      id: `n_credit_${p.id}`, icon: "🎟️", tab: "carteira", title: "Crédito gerado (simulado)",
+      detail: `Você recebeu crédito para abater na próxima vaga. Veja o saldo na Carteira.`,
     });
   }
   const unread = db.messages.filter((m) => m.toId === user.id && !m.readAt);
@@ -712,6 +776,31 @@ export const server = http.createServer(async (req, res) => {
         credits: user.role === "empresa" ? db.credits.filter((c) => c.companyId === user.id) : [],
         payments,
       }, origin);
+    }
+
+
+    if (path === "/api/wallet" && req.method === "GET") {
+      return send(res, 200, walletView(user), origin);
+    }
+    if (path === "/api/wallet/withdraw" && req.method === "POST") {
+      if (rateLimited(ip, "withdraw", 10)) return fail(res, 429, "Muitas tentativas de saque. Aguarde um minuto.", origin);
+      const { amountCents, pixKey } = await readJson(req);
+      if (!Number.isInteger(amountCents) || amountCents <= 0)
+        return fail(res, 400, "Informe um valor de saque maior que zero.", origin);
+      const keyType = pixKeyType(pixKey);
+      if (!keyType)
+        return fail(res, 400, "Chave Pix inválida. Use e-mail, telefone, CPF/CNPJ ou chave aleatória.", origin);
+      const available = walletView(user).balances.availableCents;
+      if (amountCents > available)
+        return fail(res, 409, "Valor acima do saldo disponível para saque.", origin);
+      // Saque SIMULADO: nenhum Pix real é enviado. Produção: PSP licenciado,
+      // chave do titular verificado (KYC), limites e antifraude.
+      const withdrawal = { id: newId("wdr"), userId: user.id, amountCents,
+        pixKeyType: keyType, pixKeyMasked: maskPixKey(pixKey),
+        status: "concluido_simulado", createdAt: new Date().toISOString() };
+      db.withdrawals.push(withdrawal);
+      audit(user.id, "wallet.withdraw_simulated", withdrawal.id);
+      return send(res, 201, { withdrawal, wallet: walletView(user) }, origin);
     }
 
     if (path === "/api/reviews" && req.method === "GET") {

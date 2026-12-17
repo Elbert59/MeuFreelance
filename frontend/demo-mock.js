@@ -45,7 +45,7 @@
         status: "retido_escrow_simulado", feeStatus: "retida", refundedCents: 0, creditGeneratedCents: 0,
         releasedCents: 0, feeCapturedCents: 0, createdAt: j.createdAt, paidAt: j.paidAt, releasedAt: null, refundedAt: null,
         creditGeneratedAt: null, autoReleased: false })),
-      messages: [], reviews: [], credits: [], nonces: {}, readNotifications: {},
+      messages: [], reviews: [], credits: [], withdrawals: [], nonces: {}, readNotifications: {},
     };
   }
   let db;
@@ -54,7 +54,7 @@
   // texto) não pode travar a demo — nesse caso recomeça do seed de demonstração.
   if (!db || typeof db !== "object" || Array.isArray(db)) db = seed();
   // Migração defensiva: bancos salvos por versões anteriores não têm as coleções novas.
-  ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews", "credits"]
+  ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews", "credits", "withdrawals"]
     .forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
   // Migração taxa de 10%: vagas/pagamentos/contratos antigos ganham os campos
   // novos com padrão sensato, sem apagar dados (diária = valor antigo).
@@ -161,6 +161,71 @@
       }
     });
     if (changed) save();
+  }
+
+  // Carteira virtual (espelha o backend): disponível do freelancer = diárias
+  // liberadas − saques; da empresa = estornos − saques. Crédito de taxa não é
+  // sacável (abate a próxima vaga). Saque é SIMULADO, sem Pix real.
+  function pixKeyType(input) {
+    const raw = String(input || "").trim();
+    if (!raw || raw.length > 140) return null;
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw)) return "email";
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) return "aleatoria";
+    const d = digits(raw);
+    if (d.length === 11 && validCPF(d)) return "cpf";
+    if (d.length === 14 && validCNPJ(d)) return "cnpj";
+    const phone = d.startsWith("55") && d.length >= 12 ? d.slice(2) : d;
+    if (/^[1-9][0-9]9[0-9]{8}$/.test(phone) || /^[1-9][0-9][2-5][0-9]{7}$/.test(phone)) return "telefone";
+    return null;
+  }
+  const maskPixKey = (key) => {
+    const raw = String(key || "").trim();
+    if (raw.includes("@")) { const [a, b] = raw.split("@"); return a.slice(0, 2) + "***@" + b; }
+    const d = digits(raw);
+    if (d.length >= 8) return "***" + d.slice(-4);
+    return raw.length > 8 ? raw.slice(0, 4) + "***" + raw.slice(-4) : "***";
+  };
+  function walletView(me) {
+    const payments = db.payments.filter((p) => p.companyId === me.id || p.freelancerId === me.id);
+    const withdrawals = db.withdrawals.filter((w) => w.userId === me.id);
+    const sum = (list, f) => list.reduce((x, p) => x + (f(p) || 0), 0);
+    const held = payments.filter((p) => p.status.startsWith("retido"));
+    const disputeIds = new Set(db.contracts.filter((c) => c.status === "em_disputa").map((c) => c.id));
+    const disputed = payments.filter((p) => disputeIds.has(p.contractId));
+    const pendingPay = payments.filter((p) => p.status === "aguardando_pagamento_simulado");
+    const withdrawnCents = sum(withdrawals, (w) => w.amountCents);
+    const earnedCents = me.role === "freelancer"
+      ? sum(payments.filter((p) => p.status.startsWith("liberado")), (p) => p.releasedCents ?? p.dailyCents)
+      : sum(payments.filter((p) => p.status === "estornado_simulado"), (p) => p.refundedCents);
+    const jobTitle = (p) => db.jobs.find((j) => j.id === (p.jobId || db.contracts.find((c) => c.id === p.contractId)?.jobId))?.title || "Serviço";
+    const tx = [];
+    const add = (at, type, label, amountCents, p) => { if (at && amountCents) tx.push({
+      id: type + "_" + (p?.id || at), at, type, label, amountCents, jobTitle: p ? jobTitle(p) : null }); };
+    payments.forEach((p) => {
+      if (me.role === "empresa") {
+        add(p.paidAt, "pagamento_vaga", "Pagamento da vaga (simulado)", -p.chargedCents, p);
+        if (p.creditAppliedCents) add(p.paidAt, "credito_usado", "Crédito usado na vaga", p.creditAppliedCents, p);
+        add(p.refundedAt, "estorno", "Estorno recebido (simulado)", p.refundedCents, p);
+        add(p.creditGeneratedAt, "credito_gerado", "Crédito gerado (abate próxima vaga)", p.creditGeneratedCents, p);
+        add(p.releasedAt, "taxa_capturada", "Taxa de 10% capturada", -p.feeCapturedCents, p);
+      } else {
+        add(p.releasedAt, "diaria_liberada", p.autoReleased ? "Diária liberada automática (48h)" : "Diária liberada", p.releasedCents, p);
+      }
+    });
+    withdrawals.forEach((w) => tx.push({ id: w.id, at: w.createdAt, type: "saque",
+      label: `Saque simulado · Pix ${w.pixKeyType} ${w.pixKeyMasked}`, amountCents: -w.amountCents, jobTitle: null }));
+    tx.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    return { simulated: true, balances: {
+      availableCents: Math.max(0, earnedCents - withdrawnCents),
+      heldCents: me.role === "empresa" ? sum(held, (p) => p.totalCents ?? p.amountCents) : sum(held, (p) => p.dailyCents ?? p.amountCents),
+      heldCount: held.length,
+      pendingPaymentCents: me.role === "empresa" ? sum(pendingPay, (p) => p.chargedCents) : 0,
+      pendingPaymentCount: me.role === "empresa" ? pendingPay.length : 0,
+      creditBalanceCents: me.role === "empresa" ? creditBalance(me.id) : 0,
+      creditReservedCents: me.role === "empresa" ? sum(pendingPay, (p) => p.creditAppliedCents) : 0,
+      disputeCents: me.role === "empresa" ? sum(disputed, (p) => p.totalCents ?? p.amountCents) : sum(disputed, (p) => p.dailyCents ?? p.amountCents),
+      withdrawnCents, earnedCents,
+    }, transactions: tx, withdrawals: [...withdrawals].reverse() };
   }
   const ACTIVE = ["aguardando_checkin", "em_execucao", "aguardando_confirmacao", "em_disputa"];
 
@@ -445,6 +510,21 @@
         movedCents: sumBy(moved, (p) => p.totalCents ?? p.amountCents), count: moved.length,
       }, credits: me.role === "empresa" ? db.credits.filter((c) => c.companyId === me.id) : [], payments });
     }
+
+    if (path === "wallet" && method === "GET") return reply(200, walletView(me));
+    if (path === "wallet/withdraw" && method === "POST") {
+      if (!Number.isInteger(body.amountCents) || body.amountCents <= 0)
+        return err(400, "Informe um valor de saque maior que zero.");
+      const keyType = pixKeyType(body.pixKey);
+      if (!keyType) return err(400, "Chave Pix inválida. Use e-mail, telefone, CPF/CNPJ ou chave aleatória.");
+      if (body.amountCents > walletView(me).balances.availableCents)
+        return err(409, "Valor acima do saldo disponível para saque.");
+      const withdrawal = { id: uid("wdr"), userId: me.id, amountCents: body.amountCents,
+        pixKeyType: keyType, pixKeyMasked: maskPixKey(body.pixKey),
+        status: "concluido_simulado", createdAt: new Date().toISOString() };
+      db.withdrawals.push(withdrawal); save();
+      return reply(201, { withdrawal, wallet: walletView(me) });
+    }
     if (path === "profile") {
       const mine = (c) => c.companyId === me.id || c.freelancerId === me.id;
       const received = db.reviews.filter((r) => r.toId === me.id);
@@ -545,19 +625,19 @@
           title: "Pagamento simulado confirmado — vaga publicada",
           detail: `“${jobTitle(p.jobId)}” está aberta para candidaturas e o total está retido em escrow simulado.` }));
       db.payments.filter((p) => p.companyId === me.id && p.status === "cancelado_sem_cobranca")
-        .forEach((p) => list.push({ id: "n_nopay_" + p.id, icon: "🚫", tab: "pagamentos",
+        .forEach((p) => list.push({ id: "n_nopay_" + p.id, icon: "🚫", tab: "carteira",
           title: "Vaga cancelada sem cobrança (simulado)",
           detail: `“${jobTitle(p.jobId)}” foi cancelada antes do pagamento simulado: nenhuma cobrança foi feita${p.creditAppliedCents ? " e o crédito reservado foi restaurado" : ""}.` }));
       db.payments.filter((p) => (p.companyId === me.id || p.freelancerId === me.id) && p.status.startsWith("liberado"))
-        .forEach((p) => list.push({ id: "n_pay_" + p.id, icon: "💸", tab: "pagamentos",
+        .forEach((p) => list.push({ id: "n_pay_" + p.id, icon: "💸", tab: "carteira",
           title: p.autoReleased ? "Diária liberada automaticamente (simulado)" : "Pagamento liberado (simulado)",
           detail: p.autoReleased
             ? `Sem confirmação em 48h, a diária de “${jobTitle(p.jobId)}” foi liberada ao freelancer (Pix simulado) e a taxa de 10% capturada.`
             : `Diária integral de “${jobTitle(p.jobId)}” liberada ao freelancer (Pix simulado); taxa de 10% paga pela empresa.` }));
       db.payments.filter((p) => p.companyId === me.id && p.status === "estornado_simulado")
-        .forEach((p) => list.push({ id: "n_refund_" + p.id, icon: "↩️", tab: "pagamentos",
+        .forEach((p) => list.push({ id: "n_refund_" + p.id, icon: "↩️", tab: "carteira",
           title: "Estorno realizado (simulado)",
-          detail: `“${jobTitle(p.jobId)}”: estorno registrado${p.creditGeneratedCents ? " e crédito gerado para a próxima vaga" : ""}. Veja o Financeiro.` }));
+          detail: `“${jobTitle(p.jobId)}”: estorno registrado${p.creditGeneratedCents ? " e crédito gerado para a próxima vaga" : ""}. Veja a Carteira.` }));
       const unread = db.messages.filter((m) => m.toId === me.id && !m.readAt);
       if (unread.length) list.push({ id: "n_msg_" + unread[unread.length - 1].id, icon: "💬", tab: "mensagens",
         title: "Mensagens não lidas", detail: `Você tem ${unread.length} mensagem(ns) não lida(s).` });

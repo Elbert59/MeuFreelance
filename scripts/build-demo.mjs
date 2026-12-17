@@ -28,14 +28,14 @@ if (css.includes("</style")) throw new Error("styles.css contém </style> e queb
 
 const CSS_TAG = '<link rel="stylesheet" href="styles.css" />';
 const APP_TAG = '<script src="app.js"></script>';
-const FOOTER = "Meu Free · protótipo funcional · Pagamentos simulados (escrow) · Não use dados reais";
+const FOOTER = "Meu Free · protótipo · pagamentos simulados · não use dados reais";
 for (const [label, needle] of [["link do CSS", CSS_TAG], ["script do app", APP_TAG], ["rodapé", FOOTER]]) {
   if (!shell.includes(needle)) throw new Error(`Casca frontend/index.html sem o marcador esperado (${label}). Build abortado sem gerar nada.`);
 }
 
 const demo = shell
   .replace(CSS_TAG, `<style>\n${css}</style>`)
-  .replace(FOOTER, "Meu Free · demonstração interativa · Pagamentos simulados (escrow) · Não use dados reais")
+  .replace(FOOTER, "Meu Free · demonstração · pagamentos simulados · não use dados reais")
   .replace(APP_TAG, [
     "<script>window.__MEU_FREE_DEMO__ = true;</script>",
     `<script>\n${mock}</script>`,

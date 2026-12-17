@@ -29,6 +29,11 @@
   recebe 409 e toda ação financeira simulada entra na auditoria. Nenhum lado
   libera ou estorna unilateralmente durante uma disputa fora das saídas
   previstas (retirar a contestação ou aceitar o estorno).
+- **Carteira e saque simulado**: saldos derivados dos contratos/pagamentos
+  (freelancer: diárias liberadas − saques; empresa: estornos − saques; crédito
+  de taxa não é sacável), extrato sem números inventados, saque só do próprio
+  saldo (valor/chave validados, chave Pix mascarada no registro, rate-limit,
+  auditoria). Nenhum Pix real é enviado e nenhum saldo real é custodiado.
 - **Reputação com regra**: avaliações só após a conclusão do serviço, somente pelas
   partes do contrato e uma por parte (duplicada e terceiro sem vínculo são
   recusados); a média aparece no perfil. Notificações derivadas do estado são
@@ -50,7 +55,9 @@
    do cliente. A taxa precisa
    cobrir custo do PSP/split e impostos sobre a taxa (nota sobre os R$ 10, não
    sobre os R$ 110) — validar com contador/advogado, sem presumir alíquota.
-   Disputa em produção exige mediação administrativa com evidências e prazos
+   Saldo de carteira em produção só existe em conta de pagamento do PSP;
+   saque exige chave Pix do titular verificado (KYC), limites, antifraude e
+   idempotência. Disputa em produção exige mediação administrativa com evidências e prazos
    nos termos de uso; crédito precisa de ledger auditável e regra de expiração.
 4. **Banco e infraestrutura**: PostgreSQL com migrations e backups testados, Redis para
    rate-limit/nonces, HTTPS (TLS) em tudo, segredos em cofre (não em `.env` no servidor),
