@@ -203,6 +203,26 @@ Política implementada em paridade (backend, frontend separado e demo):
   ordenações, combinação, vazio, inválidos e vaga invisível) + smoke do
   mock com migração e os mesmos filtros.
 
+## Recusar candidatura com motivo (2026-12-17)
+
+- Na aba **Candidaturas**, a empresa tem **Aceitar** e **Recusar**. Recusar abre
+  uma confirmação curta com motivos rápidos (perfil não combina, experiência
+  insuficiente, disponibilidade não atende, já escolhemos outro profissional,
+  outro motivo) e mensagem opcional de até 280 caracteres.
+- Só candidatura **pendente** pode ser recusada, só pela empresa dona da vaga
+  (outra empresa = `404`, freelancer = `403`, já processada = `409`). A recusa
+  **não preenche a vaga, não mexe em escrow/taxa/crédito** e não afeta as
+  outras candidaturas; aceitar outra depois continua funcionando.
+- O freelancer vê o selo **Recusada** com motivo e mensagem no histórico,
+  recebe notificação “Candidatura recusada” com o motivo e **não pode se
+  candidatar de novo à mesma vaga**. Recusa automática ao aceitar outra
+  candidatura registra “Vaga preenchida por outro profissional”; motivo vazio
+  usa texto padrão educado. Candidaturas antigas da demo são migradas sem
+  apagar dados.
+- Testes: **23/23** (novos: recusa com motivo/mensagem, notificação,
+  recandidatura bloqueada, RBAC, vaga/escrow intactos, padrão sem motivo e
+  recusa automática) + smoke do mock com o mesmo fluxo.
+
 ## Como rodar o projeto completo
 
 Pré-requisito: Node.js 20+.
@@ -290,6 +310,7 @@ meu-free/
 | POST | `/api/jobs/:id/apply` | freelancer | Candidatar-se |
 | GET | `/api/applications` | ambos | Candidaturas do usuário |
 | POST | `/api/applications/:id/accept` | empresa | Aceita, cria contrato + escrow simulado, recusa as demais candidaturas da vaga (2º aceite = 409) |
+| POST | `/api/applications/:id/reject` | empresa dona | Recusa candidatura pendente com motivo (rápido ou texto ≤120) e mensagem opcional (≤280); vaga segue aberta, escrow intacto, freelancer avisado e sem recandidatura à mesma vaga; outra empresa = 404, freelancer = 403, já processada = 409 |
 | GET | `/api/contracts` | ambos | Contratos do usuário |
 | POST | `/api/contracts/:id/checkin-token` | empresa | Gera QR assinado `MF-…` (5 min, uso único) |
 | POST | `/api/checkin` | freelancer | Valida QR e inicia o serviço |

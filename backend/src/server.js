@@ -205,6 +205,26 @@ function processAutoRelease(now = Date.now()) {
 }
 const ACTIVE_CONTRACT = ["aguardando_checkin", "em_execucao", "aguardando_confirmacao", "em_disputa"];
 
+// Recusa de candidatura: manual (empresa escolhe motivo rápido + mensagem
+// curta opcional) ou automática (vaga preenchida/cancelada). Motivo vazio usa
+// texto padrão educado; texto livre é limitado. Recusar NÃO preenche a vaga,
+// NÃO mexe em escrow/taxa/crédito e o freelancer não se candidata de novo.
+export const REJECT_REASONS = [
+  "Perfil não combina com a vaga",
+  "Experiência insuficiente",
+  "Disponibilidade não atende",
+  "Já escolhemos outro profissional",
+  "Outro motivo",
+];
+const DEFAULT_REJECT_REASON = "A empresa optou por outro perfil desta vez.";
+function rejectApplication(app, closedReason, reason, message = null) {
+  app.status = "recusada";
+  app.closedReason = closedReason;
+  app.rejectReason = reason;
+  app.rejectMessage = message || null;
+  app.rejectedAt = new Date().toISOString();
+}
+
 // Resumo do perfil: mesmos campos da demo (paridade), calculados do estado real.
 function profileStats(user) {
   const mine = (c) => c.companyId === user.id || c.freelancerId === user.id;
@@ -318,9 +338,13 @@ function buildNotifications(user) {
         id: `n_${a.id}`, icon: "🚫", tab: "candidaturas", title: "Vaga cancelada pela empresa",
         detail: `A vaga “${jobTitle(a.jobId)}” foi cancelada antes de ser preenchida. Continue explorando novas vagas.`,
       });
+      else if (a.status === "recusada" && a.closedReason === "recusada_empresa") list.push({
+        id: `n_${a.id}`, icon: "📭", tab: "candidaturas", title: "Candidatura recusada",
+        detail: `A empresa recusou sua candidatura para “${jobTitle(a.jobId)}”. Motivo: ${a.rejectReason || DEFAULT_REJECT_REASON}${a.rejectMessage ? ` Mensagem: “${a.rejectMessage}”` : ""}`,
+      });
       else if (a.status === "recusada") list.push({
         id: `n_${a.id}`, icon: "📭", tab: "candidaturas", title: "Candidatura não selecionada",
-        detail: `A vaga “${jobTitle(a.jobId)}” foi preenchida por outro freelancer. Continue explorando novas vagas.`,
+        detail: `A vaga “${jobTitle(a.jobId)}” foi preenchida por outro profissional. Continue explorando novas vagas.`,
       });
     }
   }
@@ -554,7 +578,8 @@ export const server = http.createServer(async (req, res) => {
       job.status = "cancelada";
       job.cancelledAt = new Date().toISOString();
       for (const a of db.applications.values()) {
-        if (a.jobId === job.id && a.status === "pendente") { a.status = "recusada"; a.closedReason = "vaga_cancelada"; }
+        if (a.jobId === job.id && a.status === "pendente")
+          rejectApplication(a, "vaga_cancelada", "Vaga cancelada pela empresa");
       }
       const payment = paymentOfJob(job.id);
       if (awaitingPayment) {
@@ -587,10 +612,14 @@ export const server = http.createServer(async (req, res) => {
       if (job.status === "aguardando_pagamento")
         return fail(res, 409, "Vaga aguardando o pagamento simulado da empresa: ainda não foi publicada.", origin);
       if (job.status !== "aberta") return fail(res, 404, "Vaga não disponível.", origin);
-      if ([...db.applications.values()].some((a) => a.jobId === job.id && a.freelancerId === user.id))
+      const previous = [...db.applications.values()]
+        .find((a) => a.jobId === job.id && a.freelancerId === user.id);
+      if (previous?.status === "recusada" && previous.closedReason === "recusada_empresa")
+        return fail(res, 409, "Sua candidatura a esta vaga foi recusada pela empresa e não é possível se candidatar novamente.", origin);
+      if (previous)
         return fail(res, 409, "Você já se candidatou a esta vaga.", origin);
       const { message } = await readJson(req);
-      const app = { id: newId("app"), jobId: job.id, companyId: job.companyId, freelancerId: user.id, message: String(message || "").slice(0, 1000), status: "pendente", createdAt: new Date().toISOString() };
+      const app = { id: newId("app"), jobId: job.id, companyId: job.companyId, freelancerId: user.id, message: String(message || "").slice(0, 1000), status: "pendente", closedReason: null, rejectReason: null, rejectMessage: null, rejectedAt: null, createdAt: new Date().toISOString() };
       db.applications.set(app.id, app);
       audit(user.id, "application.create", app.id);
       return send(res, 201, { application: app }, origin);
@@ -616,7 +645,8 @@ export const server = http.createServer(async (req, res) => {
       // As demais candidaturas pendentes da mesma vaga são recusadas automaticamente,
       // para não gerar dois contratos/escrows para um único serviço.
       for (const other of db.applications.values()) {
-        if (other.jobId === job.id && other.id !== app.id && other.status === "pendente") other.status = "recusada";
+        if (other.jobId === job.id && other.id !== app.id && other.status === "pendente")
+          rejectApplication(other, "vaga_preenchida", "Vaga preenchida por outro profissional");
       }
       const contract = { id: newId("ctr"), jobId: job.id, companyId: user.id, freelancerId: app.freelancerId, status: "aguardando_checkin", createdAt: new Date().toISOString(), checkinAt: null, checkoutAt: null, confirmDeadlineAt: null, completedAt: null, cancelledBy: null, cancelledAt: null, dispute: null, autoReleased: false };
       db.contracts.set(contract.id, contract);
@@ -638,6 +668,27 @@ export const server = http.createServer(async (req, res) => {
       payment.feeStatus = "capturada_no_aceite";
       audit(user.id, "application.accept", app.id);
       return send(res, 201, { contract: contractView(contract) }, origin);
+    }
+
+    const rejectMatch = path.match(/^\/api\/applications\/([^/]+)\/reject$/);
+    if (rejectMatch && req.method === "POST") {
+      if (!requireRole(user, "empresa")) return fail(res, 403, "Somente a empresa recusa candidaturas.", origin);
+      const app = db.applications.get(rejectMatch[1]);
+      // Outra empresa/terceiro: 404 sem vazar a existência da candidatura.
+      if (!app || app.companyId !== user.id) return fail(res, 404, "Candidatura não encontrada.", origin);
+      if (app.status !== "pendente")
+        return fail(res, 409, "Só é possível recusar uma candidatura pendente.", origin);
+      const body = await readJson(req).catch(() => ({}));
+      const reason = String(body.reason || "").trim();
+      const message = String(body.message || "").trim();
+      if (reason.length > 120) return fail(res, 400, "Motivo muito longo (máximo 120 caracteres).", origin);
+      if (message.length > 280) return fail(res, 400, "Mensagem muito longa (máximo 280 caracteres).", origin);
+      // Recusa manual: vaga segue aberta, escrow/taxa/crédito intactos e as
+      // demais candidaturas não são afetadas.
+      rejectApplication(app, "recusada_empresa", reason || DEFAULT_REJECT_REASON, message || null);
+      audit(user.id, "application.reject", app.id);
+      return send(res, 200, { application: { ...app, jobTitle: db.jobs.get(app.jobId)?.title,
+        freelancerName: db.users.get(app.freelancerId)?.name, companyName: db.users.get(app.companyId)?.name } }, origin);
     }
 
     // ---------- Contratos, QR check-in e pagamento ----------

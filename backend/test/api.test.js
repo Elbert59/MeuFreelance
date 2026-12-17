@@ -685,4 +685,100 @@ test("busca e filtros de vagas: acento, categoria, local, faixa, ordenação e i
   assert.equal(r.data.total, 0);
 });
 
+test("recusa manual com motivo: freelancer avisado, sem recandidatura, vaga e escrow intactos", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const outro = (await call("/api/auth/login", { method: "POST", body: { email: "outro@teste.com", password: "SenhaForte123" } })).data;
+  assert.ok(outro.token);
+  // Conta criada em teste anterior (documento único): reutiliza via login.
+  const outraEmpresa = { data: (await call("/api/auth/login", { method: "POST", body: { email: "outra@empresa.com", password: "SenhaForte123" } })).data };
+  assert.ok(outraEmpresa.data.token);
+
+  const job = await createPublishedJob(empresa, { title: "Vaga recusa manual", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 50000 });
+  const app1 = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: { message: "Eu faço" } });
+  const app2 = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: outro.token, body: { message: "Eu também" } });
+  assert.equal(app1.status, 201);
+  assert.equal(app2.status, 201);
+
+  // RBAC: freelancer não recusa (403); outra empresa não enxerga (404).
+  const byFreelancer = await call(`/api/applications/${app1.data.application.id}/reject`, { method: "POST", token: freelancer.token, body: { reason: "Outro motivo" } });
+  assert.equal(byFreelancer.status, 403);
+  const byOtherCompany = await call(`/api/applications/${app1.data.application.id}/reject`, { method: "POST", token: outraEmpresa.data.token, body: { reason: "Outro motivo" } });
+  assert.equal(byOtherCompany.status, 404);
+
+  // Mensagem acima do limite é recusada sem alterar a candidatura.
+  const tooLong = await call(`/api/applications/${app1.data.application.id}/reject`, { method: "POST", token: empresa.token, body: { reason: "Outro motivo", message: "x".repeat(281) } });
+  assert.equal(tooLong.status, 400);
+
+  const rejected = await call(`/api/applications/${app1.data.application.id}/reject`, {
+    method: "POST", token: empresa.token,
+    body: { reason: "Experiência insuficiente", message: "Obrigado pelo interesse; precisamos de mais experiência nesta área." },
+  });
+  assert.equal(rejected.status, 200);
+  assert.equal(rejected.data.application.status, "recusada");
+  assert.equal(rejected.data.application.closedReason, "recusada_empresa");
+  assert.equal(rejected.data.application.rejectReason, "Experiência insuficiente");
+  assert.match(rejected.data.application.rejectMessage, /mais experiência/);
+  assert.ok(rejected.data.application.rejectedAt);
+
+  // Freelancer vê motivo/mensagem no histórico e recebe notificação com o motivo.
+  const mine = await call("/api/applications", { token: freelancer.token });
+  const seen = mine.data.applications.find((a) => a.id === app1.data.application.id);
+  assert.equal(seen.rejectReason, "Experiência insuficiente");
+  assert.match(seen.rejectMessage, /mais experiência/);
+  const notif = await call("/api/notifications", { token: freelancer.token });
+  const notice = notif.data.notifications.find((n) => n.id === `n_${app1.data.application.id}`);
+  assert.equal(notice.title, "Candidatura recusada");
+  assert.match(notice.detail, /Experiência insuficiente/);
+
+  // Recandidatura à mesma vaga: recusada com mensagem clara.
+  const reapply = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} });
+  assert.equal(reapply.status, 409);
+  assert.match(reapply.data.error, /foi recusada pela empresa/);
+
+  // Recusar de novo: 409. Vaga segue aberta e escrow intacto (retido).
+  const again = await call(`/api/applications/${app1.data.application.id}/reject`, { method: "POST", token: empresa.token, body: {} });
+  assert.equal(again.status, 409);
+  const myJobs = await call("/api/jobs?mine=1", { token: empresa.token });
+  const stillOpen = myJobs.data.jobs.find((j) => j.id === job.data.job.id);
+  assert.equal(stillOpen.status, "aberta");
+  assert.equal(stillOpen.payment.status, "retido_escrow_simulado");
+  assert.equal(stillOpen.payment.chargedCents, 55000);
+
+  // Aceitar outra candidatura depois da recusa continua funcionando;
+  // recusar a já aceita é 409.
+  const accepted = await call(`/api/applications/${app2.data.application.id}/accept`, { method: "POST", token: empresa.token });
+  assert.equal(accepted.status, 201);
+  const rejectAccepted = await call(`/api/applications/${app2.data.application.id}/reject`, { method: "POST", token: empresa.token, body: {} });
+  assert.equal(rejectAccepted.status, 409);
+});
+
+test("recusa sem motivo usa padrão educado; recusa automática diz vaga preenchida", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const outro = (await call("/api/auth/login", { method: "POST", body: { email: "outro@teste.com", password: "SenhaForte123" } })).data;
+  const terceiro = { data: (await call("/api/auth/login", { method: "POST", body: { email: "terceiro.carteira@teste.com", password: "SenhaForte123" } })).data };
+  assert.ok(terceiro.data.token);
+
+  const job = await createPublishedJob(empresa, { title: "Vaga motivos", category: "Design", location: "Remoto", description: "Teste", budgetCents: 30000 });
+  const apps = [];
+  for (const who of [freelancer, outro, terceiro.data]) {
+    const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: who.token, body: {} });
+    assert.equal(app.status, 201);
+    apps.push(app.data.application);
+  }
+  const rejected = await call(`/api/applications/${apps[0].id}/reject`, { method: "POST", token: empresa.token, body: {} });
+  assert.equal(rejected.status, 200);
+  assert.equal(rejected.data.application.rejectReason, "A empresa optou por outro perfil desta vez.");
+  assert.equal(rejected.data.application.rejectMessage, null);
+
+  const accepted = await call(`/api/applications/${apps[1].id}/accept`, { method: "POST", token: empresa.token });
+  assert.equal(accepted.status, 201);
+  const list = await call("/api/applications", { token: empresa.token });
+  const auto = list.data.applications.find((a) => a.id === apps[2].id);
+  assert.equal(auto.status, "recusada");
+  assert.equal(auto.closedReason, "vaga_preenchida");
+  assert.equal(auto.rejectReason, "Vaga preenchida por outro profissional");
+});
+
 test.after(() => server.close());

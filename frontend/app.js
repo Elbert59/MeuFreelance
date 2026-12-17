@@ -460,20 +460,81 @@ function panelPagamento(panel, job) {
   };
 }
 
+const REJECT_REASONS = [
+  "Perfil não combina com a vaga",
+  "Experiência insuficiente",
+  "Disponibilidade não atende",
+  "Já escolhemos outro profissional",
+  "Outro motivo",
+];
+// Confirmação enxuta de recusa: motivos tocáveis + mensagem curta opcional.
+// Esc/clique fora/Cancelar fecham sem alterar nada; foco entra no modal e volta ao botão.
+function openRejectModal(application, trigger) {
+  document.querySelector(".modal-backdrop")?.remove();
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop";
+  backdrop.innerHTML = `<div class="modal card" role="dialog" aria-modal="true" aria-labelledby="rejectTitle">
+    <h2 id="rejectTitle">Recusar candidatura</h2>
+    <p class="muted clamp2">${esc(application.freelancerName || "Freelancer")} · ${esc(application.jobTitle || "Vaga")}</p>
+    <fieldset class="reason-list"><legend>Motivo</legend>
+      ${REJECT_REASONS.map((reason, i) => `<label class="reason-option">
+        <input type="radio" name="rejectReason" value="${esc(reason)}" ${i === 0 ? "checked" : ""} />
+        <span>${esc(reason)}</span></label>`).join("")}
+    </fieldset>
+    <label for="rejectMessage">Mensagem ao freelancer <span class="muted">(opcional)</span></label>
+    <textarea id="rejectMessage" maxlength="280" placeholder="Ex.: Obrigado pelo interesse; desta vez precisamos de outro perfil."></textarea>
+    <p class="muted small" id="rejectCount" aria-live="polite">0/280</p>
+    <div class="row modal-actions">
+      <button class="secondary" id="rejectCancel" type="button">Cancelar</button>
+      <button class="danger" id="rejectConfirm" type="button">Confirmar recusa</button>
+    </div></div>`;
+  document.body.appendChild(backdrop);
+  const close = () => {
+    backdrop.remove();
+    document.removeEventListener("keydown", onKey);
+    trigger?.focus();
+  };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector("#rejectCancel").onclick = close;
+  const messageEl = backdrop.querySelector("#rejectMessage");
+  messageEl.addEventListener("input", () => {
+    backdrop.querySelector("#rejectCount").textContent = `${messageEl.value.length}/280`;
+  });
+  backdrop.querySelector("#rejectConfirm").onclick = async () => {
+    const reason = backdrop.querySelector('input[name="rejectReason"]:checked')?.value || "";
+    try {
+      await post(`/api/applications/${application.id}/reject`, { reason, message: messageEl.value.trim() });
+      close();
+      toast("Candidatura recusada. O freelancer foi avisado com o motivo.");
+      render();
+    } catch (e) { toast(e.message); }
+  };
+  backdrop.querySelector('input[name="rejectReason"]')?.focus();
+}
+
 async function panelCandidaturas(panel, role) {
   const { applications } = await api("/api/applications");
   panel.innerHTML = `<div class="grid">${applications.map((a) => `<article class="card">
     <span class="badge ${a.status === "aceita" ? "ok" : a.status === "recusada" ? "bad" : "warn"}">${esc(statusLabel(a.status))}</span>
     <h3 style="margin-top:10px">${esc(a.jobTitle || "Vaga")}</h3>
     <p class="muted">${role === "empresa" ? `Candidato: ${esc(a.freelancerName || "")}` : `Empresa: ${esc(a.companyName || "")}`}</p>
-    <p>${esc(a.message || "")}</p>
+    ${a.message ? `<p>${esc(a.message)}</p>` : ""}
+    ${a.status === "recusada" ? `<div class="msg reject-note"><strong>Motivo:</strong> ${esc(a.rejectReason || "Vaga preenchida por outro profissional")}
+      ${a.rejectMessage ? `<br/><span class="muted">“${esc(a.rejectMessage)}”</span>` : ""}</div>` : ""}
     ${role === "empresa" && a.status === "pendente" ? `<div class="row">
       <button data-accept="${a.id}">Aceitar e reter pagamento</button>
+      <button class="secondary danger-outline" data-reject="${a.id}">Recusar</button>
       <button class="secondary" data-msg="${a.freelancerId}" data-name="${esc(a.freelancerName || "")}">Mensagem</button></div>` : ""}
   </article>`).join("") || emptyState("📥", "Nenhuma candidatura ainda", role === "empresa" ? "Quando um freelancer se candidatar, ele aparece aqui." : "Candidate-se a uma vaga para acompanhar aqui.")}</div>`;
   panel.querySelectorAll("[data-accept]").forEach((b) => b.onclick = async () => {
     try { await post(`/api/applications/${b.dataset.accept}/accept`); toast("Contrato criado! A taxa foi capturada e a diária segue retida (simulado). Gere o QR em Contratos."); tab = "contratos"; render(); }
     catch (e) { toast(e.message); }
+  });
+  panel.querySelectorAll("[data-reject]").forEach((b) => b.onclick = () => {
+    const application = applications.find((a) => a.id === b.dataset.reject);
+    if (application) openRejectModal(application, b);
   });
   bindJobButtons(panel);
 }

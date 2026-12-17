@@ -230,6 +230,23 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
   .row>button{flex:1 1 auto}
   .seg button{padding:10px 8px;font-size:14px}
 }
+/* Modal de recusa de candidatura: curto, tocável e responsivo */
+button.danger{background:linear-gradient(135deg,#d92d20,#b42318);box-shadow:0 5px 14px rgba(200,30,30,.22)}
+button.danger-outline{color:var(--danger)}
+.modal-backdrop{position:fixed;inset:0;z-index:40;background:rgba(19,26,38,.52);
+  display:grid;place-items:center;padding:16px;overflow-y:auto}
+.modal{width:min(100%,520px);max-height:calc(100dvh - 32px);overflow-y:auto}
+.modal h2{margin-bottom:4px}
+.reason-list{border:0;padding:0;margin:14px 0 2px;display:grid;gap:8px}
+.reason-list legend{font-size:13.5px;font-weight:650;margin-bottom:8px}
+.reason-option{display:flex;align-items:center;gap:11px;margin:0;padding:12px 14px;min-height:48px;
+  border:1.5px solid var(--border);border-radius:12px;cursor:pointer;font-weight:600;background:#fff}
+.reason-option:has(input:checked){border-color:var(--brand);background:#eef3ff}
+.reason-option input{width:20px;height:20px;min-height:20px;flex:0 0 20px;margin:0;accent-color:var(--brand)}
+.modal-actions{margin-top:16px}
+.modal-actions>button{flex:1}
+.reject-note{border-left-color:var(--danger);background:#fdf3f3}
+@media(max-width:420px){.modal-backdrop{padding:10px}.modal{padding:16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
@@ -356,6 +373,15 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
     }
     db.seedVersion = 2;
   }
+  // Migração recusa com motivo: candidaturas antigas ganham os campos novos;
+  // recusadas sem motivo recebem texto padrão, sem apagar nada.
+  db.applications.forEach((a) => { if (a) {
+    if (a.closedReason === undefined) a.closedReason = a.status === "recusada" ? "vaga_preenchida" : null;
+    if (a.rejectReason === undefined)
+      a.rejectReason = a.status === "recusada" ? "Vaga preenchida por outro profissional" : null;
+    if (a.rejectMessage === undefined) a.rejectMessage = null;
+    if (a.rejectedAt === undefined) a.rejectedAt = null;
+  } });
   // Mensagens antigas (sem flag de leitura) contam como lidas, para não gerar aviso eterno.
   db.messages.forEach((m) => { if (m && m.readAt === undefined) m.readAt = m.createdAt || new Date().toISOString(); });
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
@@ -538,6 +564,13 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
     }, transactions: tx, withdrawals: [...withdrawals].reverse() };
   }
   const ACTIVE = ["aguardando_checkin", "em_execucao", "aguardando_confirmacao", "em_disputa"];
+  // Recusa de candidatura (espelha o backend): manual com motivo ou automática.
+  const DEFAULT_REJECT_REASON = "A empresa optou por outro perfil desta vez.";
+  function rejectApplication(app, closedReason, reason, message) {
+    app.status = "recusada"; app.closedReason = closedReason;
+    app.rejectReason = reason; app.rejectMessage = message || null;
+    app.rejectedAt = new Date().toISOString();
+  }
 
   const realFetch = window.fetch.bind(window);
   window.fetch = function (url, options = {}) {
@@ -650,7 +683,8 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
         return err(409, "Só é possível cancelar uma vaga aguardando pagamento ou aberta e não preenchida.");
       const awaitingPayment = job.status === "aguardando_pagamento";
       job.status = "cancelada"; job.cancelledAt = new Date().toISOString();
-      db.applications.forEach((a) => { if (a.jobId === job.id && a.status === "pendente") { a.status = "recusada"; a.closedReason = "vaga_cancelada"; } });
+      db.applications.forEach((a) => { if (a.jobId === job.id && a.status === "pendente")
+        rejectApplication(a, "vaga_cancelada", "Vaga cancelada pela empresa"); });
       const payment = paymentOfJob(job.id);
       if (awaitingPayment) {
         // Antes de pagar: nenhuma cobrança foi feita; crédito reservado volta.
@@ -673,8 +707,11 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
       if (job.status === "aguardando_pagamento")
         return err(409, "Vaga aguardando o pagamento simulado da empresa: ainda não foi publicada.");
       if (job.status !== "aberta") return err(404, "Vaga não disponível.");
-      if (db.applications.some((a) => a.jobId === job.id && a.freelancerId === me.id)) return err(409, "Você já se candidatou a esta vaga.");
-      const app = { id: uid("app"), jobId: job.id, companyId: job.companyId, freelancerId: me.id, message: body.message || "", status: "pendente" };
+      const previous = db.applications.find((a) => a.jobId === job.id && a.freelancerId === me.id);
+      if (previous?.status === "recusada" && previous.closedReason === "recusada_empresa")
+        return err(409, "Sua candidatura a esta vaga foi recusada pela empresa e não é possível se candidatar novamente.");
+      if (previous) return err(409, "Você já se candidatou a esta vaga.");
+      const app = { id: uid("app"), jobId: job.id, companyId: job.companyId, freelancerId: me.id, message: body.message || "", status: "pendente", closedReason: null, rejectReason: null, rejectMessage: null, rejectedAt: null, createdAt: new Date().toISOString() };
       db.applications.push(app); save();
       return reply(201, { application: app });
     }
@@ -690,7 +727,8 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
       if (job.status !== "aberta") return err(409, "Esta vaga já foi preenchida. Não é possível aceitar outra candidatura.");
       app.status = "aceita"; job.status = "preenchida";
       // As demais candidaturas pendentes da mesma vaga são recusadas automaticamente.
-      db.applications.forEach((a) => { if (a.jobId === job.id && a.id !== app.id && a.status === "pendente") a.status = "recusada"; });
+      db.applications.forEach((a) => { if (a.jobId === job.id && a.id !== app.id && a.status === "pendente")
+        rejectApplication(a, "vaga_preenchida", "Vaga preenchida por outro profissional"); });
       const contract = { id: uid("ctr"), jobId: job.id, companyId: me.id, freelancerId: app.freelancerId, status: "aguardando_checkin", createdAt: new Date().toISOString(), checkinAt: null, checkoutAt: null, confirmDeadlineAt: null, completedAt: null, cancelledBy: null, cancelledAt: null, dispute: null, autoReleased: false };
       db.contracts.push(contract);
       let payment = paymentOfJob(job.id);
@@ -709,6 +747,21 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
       payment.feeStatus = "capturada_no_aceite";
       save();
       return reply(201, { contract: contractView(contract) });
+    }
+    if ((m = path.match(/^applications\/([^/]+)\/reject$/)) && method === "POST") {
+      if (me.role !== "empresa") return err(403, "Somente a empresa recusa candidaturas.");
+      const app = db.applications.find((a) => a.id === m[1]);
+      if (!app || app.companyId !== me.id) return err(404, "Candidatura não encontrada.");
+      if (app.status !== "pendente") return err(409, "Só é possível recusar uma candidatura pendente.");
+      const reason = String(body.reason || "").trim();
+      const message = String(body.message || "").trim();
+      if (reason.length > 120) return err(400, "Motivo muito longo (máximo 120 caracteres).");
+      if (message.length > 280) return err(400, "Mensagem muito longa (máximo 280 caracteres).");
+      // Recusa manual: vaga segue aberta e escrow/taxa/crédito ficam intactos.
+      rejectApplication(app, "recusada_empresa", reason || DEFAULT_REJECT_REASON, message || null);
+      save();
+      return reply(200, { application: { ...app, jobTitle: db.jobs.find((j) => j.id === app.jobId)?.title,
+        freelancerName: userById(app.freelancerId)?.name, companyName: userById(app.companyId)?.name } });
     }
     if (path === "contracts") return reply(200, { contracts: db.contracts.filter((c) => c.companyId === me.id || c.freelancerId === me.id).map(contractView) });
     if ((m = path.match(/^contracts\/([^/]+)\/checkin-token$/)) && method === "POST") {
@@ -895,8 +948,12 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
         .forEach((a) => list.push(a.closedReason === "vaga_cancelada"
           ? { id: "n_" + a.id, icon: "🚫", tab: "candidaturas",
               title: "Vaga cancelada pela empresa", detail: `A vaga “${jobTitle(a.jobId)}” foi cancelada antes de ser preenchida. Continue explorando novas vagas.` }
+          : a.closedReason === "recusada_empresa"
+          ? { id: "n_" + a.id, icon: "📭", tab: "candidaturas",
+              title: "Candidatura recusada",
+              detail: `A empresa recusou sua candidatura para “${jobTitle(a.jobId)}”. Motivo: ${a.rejectReason || DEFAULT_REJECT_REASON}${a.rejectMessage ? ` Mensagem: “${a.rejectMessage}”` : ""}` }
           : { id: "n_" + a.id, icon: "📭", tab: "candidaturas",
-              title: "Candidatura não selecionada", detail: `A vaga “${jobTitle(a.jobId)}” foi preenchida por outro freelancer. Continue explorando novas vagas.` }));
+              title: "Candidatura não selecionada", detail: `A vaga “${jobTitle(a.jobId)}” foi preenchida por outro profissional. Continue explorando novas vagas.` }));
       db.contracts.filter((c) => c.companyId === me.id || c.freelancerId === me.id).forEach((c) => {
         if (c.status === "aguardando_checkin") list.push({ id: "n_ctr_" + c.id, icon: "📷", tab: "contratos",
           title: me.role === "empresa" ? "Gere o código de check-in" : "Check-in pendente",
@@ -1450,20 +1507,81 @@ function panelPagamento(panel, job) {
   };
 }
 
+const REJECT_REASONS = [
+  "Perfil não combina com a vaga",
+  "Experiência insuficiente",
+  "Disponibilidade não atende",
+  "Já escolhemos outro profissional",
+  "Outro motivo",
+];
+// Confirmação enxuta de recusa: motivos tocáveis + mensagem curta opcional.
+// Esc/clique fora/Cancelar fecham sem alterar nada; foco entra no modal e volta ao botão.
+function openRejectModal(application, trigger) {
+  document.querySelector(".modal-backdrop")?.remove();
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop";
+  backdrop.innerHTML = `<div class="modal card" role="dialog" aria-modal="true" aria-labelledby="rejectTitle">
+    <h2 id="rejectTitle">Recusar candidatura</h2>
+    <p class="muted clamp2">${esc(application.freelancerName || "Freelancer")} · ${esc(application.jobTitle || "Vaga")}</p>
+    <fieldset class="reason-list"><legend>Motivo</legend>
+      ${REJECT_REASONS.map((reason, i) => `<label class="reason-option">
+        <input type="radio" name="rejectReason" value="${esc(reason)}" ${i === 0 ? "checked" : ""} />
+        <span>${esc(reason)}</span></label>`).join("")}
+    </fieldset>
+    <label for="rejectMessage">Mensagem ao freelancer <span class="muted">(opcional)</span></label>
+    <textarea id="rejectMessage" maxlength="280" placeholder="Ex.: Obrigado pelo interesse; desta vez precisamos de outro perfil."></textarea>
+    <p class="muted small" id="rejectCount" aria-live="polite">0/280</p>
+    <div class="row modal-actions">
+      <button class="secondary" id="rejectCancel" type="button">Cancelar</button>
+      <button class="danger" id="rejectConfirm" type="button">Confirmar recusa</button>
+    </div></div>`;
+  document.body.appendChild(backdrop);
+  const close = () => {
+    backdrop.remove();
+    document.removeEventListener("keydown", onKey);
+    trigger?.focus();
+  };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector("#rejectCancel").onclick = close;
+  const messageEl = backdrop.querySelector("#rejectMessage");
+  messageEl.addEventListener("input", () => {
+    backdrop.querySelector("#rejectCount").textContent = `${messageEl.value.length}/280`;
+  });
+  backdrop.querySelector("#rejectConfirm").onclick = async () => {
+    const reason = backdrop.querySelector('input[name="rejectReason"]:checked')?.value || "";
+    try {
+      await post(`/api/applications/${application.id}/reject`, { reason, message: messageEl.value.trim() });
+      close();
+      toast("Candidatura recusada. O freelancer foi avisado com o motivo.");
+      render();
+    } catch (e) { toast(e.message); }
+  };
+  backdrop.querySelector('input[name="rejectReason"]')?.focus();
+}
+
 async function panelCandidaturas(panel, role) {
   const { applications } = await api("/api/applications");
   panel.innerHTML = `<div class="grid">${applications.map((a) => `<article class="card">
     <span class="badge ${a.status === "aceita" ? "ok" : a.status === "recusada" ? "bad" : "warn"}">${esc(statusLabel(a.status))}</span>
     <h3 style="margin-top:10px">${esc(a.jobTitle || "Vaga")}</h3>
     <p class="muted">${role === "empresa" ? `Candidato: ${esc(a.freelancerName || "")}` : `Empresa: ${esc(a.companyName || "")}`}</p>
-    <p>${esc(a.message || "")}</p>
+    ${a.message ? `<p>${esc(a.message)}</p>` : ""}
+    ${a.status === "recusada" ? `<div class="msg reject-note"><strong>Motivo:</strong> ${esc(a.rejectReason || "Vaga preenchida por outro profissional")}
+      ${a.rejectMessage ? `<br/><span class="muted">“${esc(a.rejectMessage)}”</span>` : ""}</div>` : ""}
     ${role === "empresa" && a.status === "pendente" ? `<div class="row">
       <button data-accept="${a.id}">Aceitar e reter pagamento</button>
+      <button class="secondary danger-outline" data-reject="${a.id}">Recusar</button>
       <button class="secondary" data-msg="${a.freelancerId}" data-name="${esc(a.freelancerName || "")}">Mensagem</button></div>` : ""}
   </article>`).join("") || emptyState("📥", "Nenhuma candidatura ainda", role === "empresa" ? "Quando um freelancer se candidatar, ele aparece aqui." : "Candidate-se a uma vaga para acompanhar aqui.")}</div>`;
   panel.querySelectorAll("[data-accept]").forEach((b) => b.onclick = async () => {
     try { await post(`/api/applications/${b.dataset.accept}/accept`); toast("Contrato criado! A taxa foi capturada e a diária segue retida (simulado). Gere o QR em Contratos."); tab = "contratos"; render(); }
     catch (e) { toast(e.message); }
+  });
+  panel.querySelectorAll("[data-reject]").forEach((b) => b.onclick = () => {
+    const application = applications.find((a) => a.id === b.dataset.reject);
+    if (application) openRejectModal(application, b);
   });
   bindJobButtons(panel);
 }
