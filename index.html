@@ -13,7 +13,12 @@
   <meta property="og:description" content="Publique vagas, candidate-se, retenha o pagamento (escrow simulado) e inicie o serviço com check-in por código de uso único. Demonstração interativa." />
   <meta property="og:url" content="https://elbert59.github.io/MeuFreelance/" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232456e6'/%3E%3Ctext x='32' y='42' font-family='Arial,sans-serif' font-size='24' font-weight='bold' fill='white' text-anchor='middle'%3EMF%3C/text%3E%3C/svg%3E" />
+  <!-- Fonte única da interface: esta casca + styles.css + app.js servem o
+       frontend separado; scripts/build-demo.mjs embute CSS/JS/mock e gera a
+       demo em arquivo único (index.html da raiz). Não edite as cópias geradas. -->
   <style>
+/* Meu Free — visual compartilhado: frontend separado e demo em arquivo único
+   usam ESTE arquivo (a demo é gerada por scripts/build-demo.mjs). */
 :root{--bg:#eef1f8;--card:#fff;--text:#131a26;--muted:#55627a;--brand:#2456e6;--brand-dark:#173a9e;--brand2:#0aa79b;--danger:#c81e1e;--ok:#12733c;--warn:#9a5b00;--border:#dde3ef;--radius:18px;--shadow:0 10px 30px rgba(19,32,68,.08)}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -109,9 +114,12 @@ ul.clean{padding-left:19px;line-height:1.75}
   <main id="app" class="container"></main>
   <footer class="footer">Meu Free · demonstração interativa · Pagamentos simulados (escrow) · Não use dados reais</footer>
   <div id="toast" role="status" aria-live="polite"></div>
+  <script>window.__MEU_FREE_DEMO__ = true;</script>
   <script>
 // DEMO EM ARQUIVO ÚNICO: simula a API no próprio navegador (localStorage),
 // para testar o layout sem servidor. O projeto real usa frontend/ + backend/ separados.
+// Este arquivo é a fonte do mock embutido na demo (gerada por scripts/build-demo.mjs)
+// e espelha as rotas/regras do backend para manter a paridade.
 // Não use dados reais aqui: é só uma simulação local.
 (function () {
   try { localStorage.setItem("__t", "1"); localStorage.removeItem("__t"); }
@@ -294,6 +302,20 @@ ul.clean{padding-left:19px;line-height:1.75}
       .filter((p) => p.companyId === me.id || p.freelancerId === me.id)
       .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === db.contracts.find((c) => c.id === p.contractId)?.jobId)?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name })) });
 
+    if (path === "finance") {
+      const payments = db.payments
+        .filter((p) => p.companyId === me.id || p.freelancerId === me.id)
+        .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === db.contracts.find((c) => c.id === p.contractId)?.jobId)?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name }));
+      const sum = (list) => list.reduce((x, p) => x + p.amountCents, 0);
+      const held = payments.filter((p) => p.status.startsWith("retido"));
+      const released = payments.filter((p) => p.status.startsWith("liberado"));
+      // Escrow SIMULADO, igual ao backend: nenhum dinheiro real é movimentado.
+      return reply(200, { simulated: true, totals: {
+        heldCents: sum(held), heldCount: held.length,
+        releasedCents: sum(released), releasedCount: released.length,
+        movedCents: sum(payments), count: payments.length,
+      }, payments });
+    }
     if (path === "profile") {
       const mine = (c) => c.companyId === me.id || c.freelancerId === me.id;
       const received = db.reviews.filter((r) => r.toId === me.id);
@@ -345,6 +367,9 @@ ul.clean{padding-left:19px;line-height:1.75}
       if (me.role === "freelancer") db.applications.filter((a) => a.freelancerId === me.id && a.status === "aceita")
         .forEach((a) => list.push({ id: "n_" + a.id, icon: "🎉", tab: "contratos",
           title: "Candidatura aceita", detail: `Você foi contratado(a) para “${jobTitle(a.jobId)}”. Aguarde o código de check-in da empresa.` }));
+      if (me.role === "freelancer") db.applications.filter((a) => a.freelancerId === me.id && a.status === "recusada")
+        .forEach((a) => list.push({ id: "n_" + a.id, icon: "📭", tab: "candidaturas",
+          title: "Candidatura não selecionada", detail: `A vaga “${jobTitle(a.jobId)}” foi preenchida por outro freelancer. Continue explorando novas vagas.` }));
       db.contracts.filter((c) => c.companyId === me.id || c.freelancerId === me.id).forEach((c) => {
         if (c.status === "aguardando_checkin") list.push({ id: "n_ctr_" + c.id, icon: "📷", tab: "contratos",
           title: me.role === "empresa" ? "Gere o código de check-in" : "Check-in pendente",
@@ -361,7 +386,7 @@ ul.clean{padding-left:19px;line-height:1.75}
           title: "Pagamento liberado (simulado)", detail: `Valor de “${jobTitle(db.contracts.find((c) => c.id === p.contractId)?.jobId)}” liberado do escrow simulado.` }));
       const unread = db.messages.filter((m) => m.toId === me.id && !m.readAt);
       if (unread.length) list.push({ id: "n_msg_" + unread[unread.length - 1].id, icon: "💬", tab: "mensagens",
-        title: "Mensagens não lidas", detail: `Você tem ${unread.length} mensagem(ns) não lida(s) nesta demonstração.` });
+        title: "Mensagens não lidas", detail: `Você tem ${unread.length} mensagem(ns) não lida(s).` });
       const readIds = new Set(db.readNotifications[me.id] || []);
       return reply(200, { notifications: list.filter((n) => !readIds.has(n.id)) });
     }
@@ -394,12 +419,14 @@ ul.clean{padding-left:19px;line-height:1.75}
     return err(404, "Rota não encontrada.");
   };
 })();
-
 </script>
-<script>
-// Frontend (SPA sem framework para o MVP) — consome a API separada em /backend.
+  <script>
+// Meu Free — frontend (SPA sem framework para o MVP). FONTE ÚNICA da interface:
+// este arquivo roda no frontend separado (consome a API real em /backend) e,
+// embutido por scripts/build-demo.mjs, na demo em arquivo único (mock local).
 // Em produção: migrar para React/Next ou Vue/Nuxt mantendo o mesmo contrato de API,
 // token em cookie httpOnly+Secure+SameSite (em vez de localStorage) e CSP restritiva.
+const DEMO = window.__MEU_FREE_DEMO__ === true; // true só na demo em arquivo único
 const API = localStorage.getItem("apiBase") || "http://localhost:3333";
 const app = document.getElementById("app");
 const topNav = document.getElementById("topNav");
@@ -454,7 +481,7 @@ function renderNav() {
     ? `<span class="navwho"><span class="avatar" aria-hidden="true">${esc(initials(session.user.name))}</span>
        <span class="who"><strong>${esc(session.user.name)}</strong><br/><span class="muted small">${session.user.role === "empresa" ? "Empresa" : "Freelancer"}</span></span></span>
        <button class="ghost" id="logoutBtn">Sair</button>`
-    : `<span class="badge teal">Demonstração</span>`;
+    : `<span class="badge teal">${DEMO ? "Demonstração" : "Protótipo · escrow simulado"}</span>`;
   document.getElementById("logoutBtn")?.addEventListener("click", () => {
     stopCamera(); session = null; localStorage.removeItem("session"); localStorage.removeItem("msgTo"); tab = "inicio"; render();
   });
@@ -478,13 +505,19 @@ function viewAuth() {
       </div>
       <div class="card" style="margin-top:16px">
         <h3>Segurança: o que é demonstração e o que é projeto completo</h3>
-        <p class="muted" style="margin:0 0 6px"><strong>Nesta demonstração:</strong> os dados ficam só neste navegador
+        ${DEMO ? `<p class="muted" style="margin:0 0 6px"><strong>Nesta demonstração:</strong> os dados ficam só neste navegador
         (localStorage), o pagamento é um escrow <strong>simulado</strong> e as contas são de teste — <strong>não use dados reais</strong>.
         Valem aqui as regras do produto: empresa só com CNPJ, freelancer com CPF ou CNPJ (dígitos verificadores
         validados), documento mascarado e código de check-in MF- de uso único, válido por 5 minutos.</p>
         <p class="muted" style="margin:0"><strong>No projeto completo</strong> (frontend e backend separados, fora desta página):
         senhas com hash scrypt + salt, token assinado com expiração, rate-limit no login, QR assinado anti-replay
-        e trilha de auditoria. Produção ainda exige KYC, 2FA, Pix via PSP licenciado e LGPD.</p>
+        e trilha de auditoria. Produção ainda exige KYC, 2FA, Pix via PSP licenciado e LGPD.</p>`
+        : `<p class="muted" style="margin:0 0 6px"><strong>Neste protótipo</strong> (frontend e backend separados):
+        senhas com hash scrypt + salt, token assinado com expiração, rate-limit no login, QR assinado anti-replay,
+        documento mascarado e trilha de auditoria. Empresa só com CNPJ; freelancer com CPF ou CNPJ.</p>
+        <p class="muted" style="margin:0">Ainda <strong>não é produção</strong>: dados em memória no servidor,
+        pagamento em escrow <strong>simulado</strong> e contas de teste — <strong>não use dados reais</strong>.
+        Produção exige KYC, 2FA, Pix via PSP licenciado e LGPD.</p>`}
       </div>
     </div>
     <div class="card">
@@ -736,15 +769,12 @@ async function panelContratos(panel, role) {
 }
 
 async function panelPagamentos(panel, role) {
-  const { payments } = await api("/api/payments");
-  const held = payments.filter((p) => p.status.startsWith("retido"));
-  const released = payments.filter((p) => p.status.startsWith("liberado"));
-  const sum = (list) => list.reduce((x, p) => x + p.amountCents, 0);
+  const { totals, payments } = await api("/api/finance");
   panel.innerHTML = `<h2>Financeiro <span class="badge warn">escrow simulado</span></h2>
   <div class="stats">
-    <div class="card stat"><span class="muted">🔒 Retido em escrow</span><b>${money(sum(held))}</b><span class="muted small">${held.length} pagamento(s) aguardando conclusão</span></div>
-    <div class="card stat"><span class="muted">✅ Liberado</span><b>${money(sum(released))}</b><span class="muted small">${released.length} pagamento(s) concluído(s)</span></div>
-    <div class="card stat"><span class="muted">🧾 Total movimentado</span><b>${money(sum(payments))}</b><span class="muted small">${payments.length} registro(s) nesta demonstração</span></div>
+    <div class="card stat"><span class="muted">🔒 Retido em escrow</span><b>${money(totals.heldCents)}</b><span class="muted small">${totals.heldCount} pagamento(s) aguardando conclusão</span></div>
+    <div class="card stat"><span class="muted">✅ Liberado</span><b>${money(totals.releasedCents)}</b><span class="muted small">${totals.releasedCount} pagamento(s) concluído(s)</span></div>
+    <div class="card stat"><span class="muted">🧾 Total movimentado</span><b>${money(totals.movedCents)}</b><span class="muted small">${totals.count} registro(s) ${DEMO ? "nesta demonstração" : "neste protótipo"}</span></div>
   </div>
   <div class="grid">${payments.map((p) => `<article class="card hover">
     <span class="badge ${p.status.startsWith("liberado") ? "ok" : "warn"}">${esc(statusLabel(p.status))}</span>
@@ -753,14 +783,14 @@ async function panelPagamentos(panel, role) {
     <span class="price">${money(p.amountCents)}</span>
     <p class="muted">${p.releasedAt ? `Liberado em ${new Date(p.releasedAt).toLocaleString("pt-BR")}` : "Retido até a conclusão do serviço."}</p>
   </article>`).join("") || emptyState("💰", "Nenhum movimento ainda", "Quando um contrato for criado, o valor retido aparece aqui.")}</div>
-  <p class="muted">Valores simulados, calculados a partir dos contratos desta demonstração. Em produção, o dinheiro fica com um PSP licenciado (Pix/cartão com split), nunca na conta da plataforma sem autorização do Banco Central.</p>`;
+  <p class="muted">Valores simulados, calculados a partir dos contratos ${DEMO ? "desta demonstração" : "deste protótipo"}. Em produção, o dinheiro fica com um PSP licenciado (Pix/cartão com split), nunca na conta da plataforma sem autorização do Banco Central.</p>`;
 }
 
 async function panelNotificacoes(panel) {
   const { notifications } = await api("/api/notifications");
   panel.innerHTML = `<div class="row spread"><h2>Notificações</h2>
     ${notifications.length ? `<button class="secondary" id="markAllRead">Marcar todas como lidas</button>` : ""}</div>
-    <p class="muted">Avisos gerados a partir do estado atual da sua conta nesta demonstração. Avisos lidos não voltam a aparecer.</p>
+    <p class="muted">Avisos gerados a partir do estado atual da sua conta. Avisos lidos não voltam a aparecer.</p>
     ${notifications.map((n) => `<div class="notif"><span class="nic" aria-hidden="true">${n.icon}</span>
       <div style="flex:1"><strong>${esc(n.title)}</strong><br/><span class="muted">${esc(n.detail)}</span></div>
       <span class="row"><button class="secondary" data-open="${esc(n.id)}" data-goto="${esc(n.tab)}">Abrir</button>
@@ -837,10 +867,10 @@ async function panelPerfil(panel, role) {
       <dl class="kv">
         <dt>E-mail</dt><dd>${esc(user.email)}</dd>
         <dt>Documento</dt><dd>${esc(user.documentType || "")} ${esc(user.documentMasked || "")} <span class="muted small">(mascarado)</span></dd>
-        <dt>Conta</dt><dd>${user.email.endsWith("@demo.com") ? "Demonstração" : "Criada nesta demo (dados só neste navegador)"}</dd>
+        <dt>Conta</dt><dd>${user.email.endsWith("@demo.com") ? "Demonstração" : DEMO ? "Criada nesta demo (dados só neste navegador)" : "Criada neste protótipo (dados em memória no servidor)"}</dd>
       </dl>
       <p class="muted small">O documento completo nunca é exibido para outros usuários. Em produção: KYC, verificação de e-mail/telefone e 2FA.</p></div>
-    <div class="card"><h3>Sua atividade nesta demonstração</h3>
+    <div class="card"><h3>Sua atividade ${DEMO ? "nesta demonstração" : "neste protótipo"}</h3>
       <dl class="kv">
         <dt>${role === "empresa" ? "Vagas publicadas" : "Vagas abertas"}</dt><dd>${stats.jobs}</dd>
         <dt>Candidaturas</dt><dd>${stats.applications}</dd>
@@ -856,7 +886,7 @@ async function panelPerfil(panel, role) {
         <li>${role === "empresa" ? "Empresa somente com CNPJ" : "Freelancer com CPF ou CNPJ"} — dígitos verificadores validados no cadastro.</li>
         <li>Check-in com código MF- de uso único, válido por 5 minutos.</li>
         <li>Pagamento retido (escrow simulado) até a conclusão.</li>
-        <li>Nesta demo os dados ficam só neste navegador; não use dados reais.</li>
+        <li>${DEMO ? "Nesta demo os dados ficam só neste navegador; não use dados reais." : "Dados em memória no servidor e escrow simulado; não use dados reais."}</li>
       </ul></div>
   </div>`;
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });

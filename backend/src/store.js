@@ -10,6 +10,8 @@ export const db = {
   contracts: new Map(),
   payments: new Map(),
   messages: [],
+  reviews: [],            // avaliações pós-conclusão (1 por parte por contrato)
+  readNotifications: new Map(), // userId -> Set de ids de notificações lidas
   checkinNonces: new Map(), // nonce -> { contractId, freelancerId, usedAt }
   audit: [],
 };

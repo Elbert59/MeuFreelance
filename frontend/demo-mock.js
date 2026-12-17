@@ -1,5 +1,7 @@
 // DEMO EM ARQUIVO ÚNICO: simula a API no próprio navegador (localStorage),
 // para testar o layout sem servidor. O projeto real usa frontend/ + backend/ separados.
+// Este arquivo é a fonte do mock embutido na demo (gerada por scripts/build-demo.mjs)
+// e espelha as rotas/regras do backend para manter a paridade.
 // Não use dados reais aqui: é só uma simulação local.
 (function () {
   try { localStorage.setItem("__t", "1"); localStorage.removeItem("__t"); }
@@ -182,6 +184,20 @@
       .filter((p) => p.companyId === me.id || p.freelancerId === me.id)
       .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === db.contracts.find((c) => c.id === p.contractId)?.jobId)?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name })) });
 
+    if (path === "finance") {
+      const payments = db.payments
+        .filter((p) => p.companyId === me.id || p.freelancerId === me.id)
+        .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === db.contracts.find((c) => c.id === p.contractId)?.jobId)?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name }));
+      const sum = (list) => list.reduce((x, p) => x + p.amountCents, 0);
+      const held = payments.filter((p) => p.status.startsWith("retido"));
+      const released = payments.filter((p) => p.status.startsWith("liberado"));
+      // Escrow SIMULADO, igual ao backend: nenhum dinheiro real é movimentado.
+      return reply(200, { simulated: true, totals: {
+        heldCents: sum(held), heldCount: held.length,
+        releasedCents: sum(released), releasedCount: released.length,
+        movedCents: sum(payments), count: payments.length,
+      }, payments });
+    }
     if (path === "profile") {
       const mine = (c) => c.companyId === me.id || c.freelancerId === me.id;
       const received = db.reviews.filter((r) => r.toId === me.id);
@@ -233,6 +249,9 @@
       if (me.role === "freelancer") db.applications.filter((a) => a.freelancerId === me.id && a.status === "aceita")
         .forEach((a) => list.push({ id: "n_" + a.id, icon: "🎉", tab: "contratos",
           title: "Candidatura aceita", detail: `Você foi contratado(a) para “${jobTitle(a.jobId)}”. Aguarde o código de check-in da empresa.` }));
+      if (me.role === "freelancer") db.applications.filter((a) => a.freelancerId === me.id && a.status === "recusada")
+        .forEach((a) => list.push({ id: "n_" + a.id, icon: "📭", tab: "candidaturas",
+          title: "Candidatura não selecionada", detail: `A vaga “${jobTitle(a.jobId)}” foi preenchida por outro freelancer. Continue explorando novas vagas.` }));
       db.contracts.filter((c) => c.companyId === me.id || c.freelancerId === me.id).forEach((c) => {
         if (c.status === "aguardando_checkin") list.push({ id: "n_ctr_" + c.id, icon: "📷", tab: "contratos",
           title: me.role === "empresa" ? "Gere o código de check-in" : "Check-in pendente",
@@ -249,7 +268,7 @@
           title: "Pagamento liberado (simulado)", detail: `Valor de “${jobTitle(db.contracts.find((c) => c.id === p.contractId)?.jobId)}” liberado do escrow simulado.` }));
       const unread = db.messages.filter((m) => m.toId === me.id && !m.readAt);
       if (unread.length) list.push({ id: "n_msg_" + unread[unread.length - 1].id, icon: "💬", tab: "mensagens",
-        title: "Mensagens não lidas", detail: `Você tem ${unread.length} mensagem(ns) não lida(s) nesta demonstração.` });
+        title: "Mensagens não lidas", detail: `Você tem ${unread.length} mensagem(ns) não lida(s).` });
       const readIds = new Set(db.readNotifications[me.id] || []);
       return reply(200, { notifications: list.filter((n) => !readIds.has(n.id)) });
     }

@@ -16,7 +16,11 @@
 - **Headers de segurança** (`nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `no-store`)
   e **CORS restrito** às origens configuradas.
 - **Privacidade**: CPF/CNPJ mascarado para outros usuários; limite de tamanho de payload/mensagens.
-- **Auditoria**: registro das ações críticas (cadastro, login, vaga, aceite, QR, check-in, liberação).
+- **Auditoria**: registro das ações críticas (cadastro, login, vaga, aceite, QR, check-in, liberação, avaliação).
+- **Reputação com regra**: avaliações só após a conclusão do serviço, somente pelas
+  partes do contrato e uma por parte (duplicada e terceiro sem vínculo são
+  recusados); a média aparece no perfil. Notificações derivadas do estado são
+  marcáveis como lidas, sem aviso eterno.
 
 ## Obrigatório antes de produção (checklist)
 
@@ -35,8 +39,9 @@
    CPF/CNPJ em repouso, direito de exclusão/exportação, DPO e registro de tratamento.
    Geolocalização no check-in só com consentimento explícito e finalidade clara.
 6. **Anti-fraude adicional**: geofence opcional no check-in, foto com timestamp,
-   reputação/avaliações, moderação de mensagens (golpes fora da plataforma),
-   limites por conta nova e análise de comportamento.
+   moderação de mensagens (golpes fora da plataforma), limites por conta nova,
+   análise de comportamento e proteção da reputação já existente contra
+   manipulação (contas falsas, retaliação, compra de avaliações).
 7. **Qualidade**: testes de integração/E2E, SAST/DAST e `npm audit` no CI (GitHub Actions),
    logs estruturados sem dados sensíveis, monitoramento e alertas.
 8. **Jurídico/tributário**: termos de uso, contrato de prestação, emissão de nota fiscal

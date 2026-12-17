@@ -15,7 +15,15 @@ const call = async (path, { method = "GET", token, body } = {}) => {
   });
   return { status: res.status, data: await res.json().catch(() => ({})) };
 };
-const login = async (email) => (await call("/api/auth/login", { method: "POST", body: { email, password: "Demo@12345" } })).data;
+// Tokens reutilizados entre testes: o rate-limit de login (15/min por IP) é
+// proteção real da API e não deve ser afrouxado para acomodar a suíte.
+const tokenCache = new Map();
+const login = async (email) => {
+  if (!tokenCache.has(email)) {
+    tokenCache.set(email, (await call("/api/auth/login", { method: "POST", body: { email, password: "Demo@12345" } })).data);
+  }
+  return tokenCache.get(email);
+};
 
 test("validação CPF/CNPJ (dígitos verificadores)", () => {
   assert.equal(isValidCPF("529.982.247-25"), true);
@@ -132,6 +140,115 @@ test("mensagens com leitura: contador de não lidas zera após marcar como lidas
   assert.equal(read.data.unread, 0);
   const after = await call("/api/dashboard", { token: empresa.token });
   assert.equal(after.data.messages, 0);
+});
+
+// Fluxo auxiliar: cria vaga, candidatura, aceite, check-in e conclusão.
+async function completedContract(empresa, freelancer, budgetCents = 60000) {
+  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Serviço paridade", category: "Tecnologia", location: "SP", description: "Teste", budgetCents } });
+  assert.equal(job.status, 201);
+  const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: { message: "Faço" } });
+  assert.equal(app.status, 201);
+  const accepted = await call(`/api/applications/${app.data.application.id}/accept`, { method: "POST", token: empresa.token });
+  assert.equal(accepted.status, 201);
+  const contract = accepted.data.contract;
+  const qr = await call(`/api/contracts/${contract.id}/checkin-token`, { method: "POST", token: empresa.token });
+  assert.match(qr.data.token, /^MF-/);
+  const checkin = await call("/api/checkin", { method: "POST", token: freelancer.token, body: { token: qr.data.token } });
+  assert.equal(checkin.status, 200);
+  const done = await call(`/api/contracts/${contract.id}/complete`, { method: "POST", token: empresa.token });
+  assert.equal(done.status, 200);
+  return { job: job.data.job, contract };
+}
+
+test("avaliações: válida após conclusão; antes, duplicada e terceiro são recusados", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const terceiro = (await call("/api/auth/login", { method: "POST", body: { email: "outro@teste.com", password: "SenhaForte123" } })).data;
+  assert.ok(terceiro.token);
+
+  // Contrato ainda não concluído: avaliação recusada.
+  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Avaliação cedo", category: "Design", location: "Remoto", description: "Teste", budgetCents: 30000 } });
+  const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} });
+  const accepted = await call(`/api/applications/${app.data.application.id}/accept`, { method: "POST", token: empresa.token });
+  const early = await call("/api/reviews", { method: "POST", token: empresa.token, body: { contractId: accepted.data.contract.id, rating: 5 } });
+  assert.equal(early.status, 409);
+
+  const { contract } = await completedContract(empresa, freelancer);
+
+  // Terceiro sem vínculo não avalia (404, sem vazar o contrato).
+  const stranger = await call("/api/reviews", { method: "POST", token: terceiro.token, body: { contractId: contract.id, rating: 1 } });
+  assert.equal(stranger.status, 404);
+
+  // Nota inválida recusada.
+  const badRating = await call("/api/reviews", { method: "POST", token: empresa.token, body: { contractId: contract.id, rating: 9 } });
+  assert.equal(badRating.status, 400);
+
+  // Avaliações válidas dos dois lados.
+  const byCompany = await call("/api/reviews", { method: "POST", token: empresa.token, body: { contractId: contract.id, rating: 5, comment: "Pontual e caprichoso." } });
+  assert.equal(byCompany.status, 201);
+  assert.equal(byCompany.data.review.toId, freelancer.user.id);
+  const byFreelancer = await call("/api/reviews", { method: "POST", token: freelancer.token, body: { contractId: contract.id, rating: 4, comment: "Empresa organizada." } });
+  assert.equal(byFreelancer.status, 201);
+
+  // Duplicada recusada.
+  const dup = await call("/api/reviews", { method: "POST", token: empresa.token, body: { contractId: contract.id, rating: 3 } });
+  assert.equal(dup.status, 409);
+
+  const mine = await call("/api/reviews", { token: freelancer.token });
+  assert.ok(mine.data.received.some((r) => r.contractId === contract.id && r.rating === 5));
+  assert.ok(mine.data.given.some((r) => r.contractId === contract.id && r.rating === 4));
+  assert.ok(!mine.data.pending.some((p) => p.contractId === contract.id));
+});
+
+test("perfil e reputação: documento mascarado e média das avaliações", async () => {
+  const freelancer = await login("freelancer@demo.com");
+  const profile = await call("/api/profile", { token: freelancer.token });
+  assert.equal(profile.status, 200);
+  assert.equal(profile.data.user.document, undefined);
+  assert.match(profile.data.user.documentMasked, /^\*\*\*\d{4}$/);
+  assert.ok(profile.data.stats.ratingCount >= 1);
+  assert.ok(profile.data.stats.ratingAvg >= 1 && profile.data.stats.ratingAvg <= 5);
+  assert.ok(profile.data.stats.contractsDone >= 1);
+  assert.ok(profile.data.stats.releasedCents > 0);
+  const anon = await call("/api/profile");
+  assert.equal(anon.status, 401);
+});
+
+test("notificações derivadas do estado, com marcar como lida sem aviso eterno", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Vaga notificação", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 25000 } });
+  const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} });
+  assert.equal(app.status, 201);
+
+  const before = await call("/api/notifications", { token: empresa.token });
+  const notice = before.data.notifications.find((n) => n.id === `n_${app.data.application.id}`);
+  assert.ok(notice, "empresa deve ser avisada da nova candidatura");
+  assert.equal(notice.tab, "candidaturas");
+
+  const read = await call("/api/notifications/read", { method: "POST", token: empresa.token, body: { ids: [notice.id] } });
+  assert.equal(read.status, 200);
+  const after = await call("/api/notifications", { token: empresa.token });
+  assert.ok(!after.data.notifications.some((n) => n.id === notice.id), "aviso lido não reaparece");
+
+  // Marcar todas como lidas zera a lista atual.
+  const all = await call("/api/notifications", { token: empresa.token });
+  await call("/api/notifications/read", { method: "POST", token: empresa.token, body: { ids: all.data.notifications.map((n) => n.id) } });
+  const cleared = await call("/api/notifications", { token: empresa.token });
+  assert.equal(cleared.data.notifications.length, 0);
+});
+
+test("financeiro calculado dos contratos, rotulado como simulação", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const before = await call("/api/finance", { token: freelancer.token });
+  assert.equal(before.data.simulated, true);
+
+  await completedContract(empresa, freelancer, 77700);
+  const after = await call("/api/finance", { token: freelancer.token });
+  assert.equal(after.data.totals.releasedCents, before.data.totals.releasedCents + 77700);
+  assert.equal(after.data.totals.movedCents, after.data.totals.heldCents + after.data.totals.releasedCents);
+  assert.ok(after.data.payments.some((p) => p.amountCents === 77700 && p.status === "liberado_simulado"));
 });
 
 test.after(() => server.close());

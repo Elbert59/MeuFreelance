@@ -59,6 +59,101 @@ const contractView = (c) => ({
   freelancerName: db.users.get(c.freelancerId)?.name,
   payment: [...db.payments.values()].find((p) => p.contractId === c.id) || null,
 });
+const paymentView = (p) => ({
+  ...p,
+  jobTitle: db.jobs.get(db.contracts.get(p.contractId)?.jobId)?.title,
+  freelancerName: db.users.get(p.freelancerId)?.name,
+  companyName: db.users.get(p.companyId)?.name,
+});
+const reviewView = (r) => ({
+  ...r,
+  fromName: db.users.get(r.fromId)?.name,
+  toName: db.users.get(r.toId)?.name,
+  jobTitle: db.jobs.get(db.contracts.get(r.contractId)?.jobId)?.title,
+});
+
+// Resumo do perfil: mesmos campos da demo (paridade), calculados do estado real.
+function profileStats(user) {
+  const mine = (c) => c.companyId === user.id || c.freelancerId === user.id;
+  const received = db.reviews.filter((r) => r.toId === user.id);
+  return {
+    jobs: user.role === "empresa"
+      ? [...db.jobs.values()].filter((j) => j.companyId === user.id).length
+      : [...db.jobs.values()].filter((j) => j.status === "aberta").length,
+    applications: [...db.applications.values()]
+      .filter((a) => user.role === "empresa" ? a.companyId === user.id : a.freelancerId === user.id).length,
+    contractsActive: [...db.contracts.values()].filter((c) => mine(c) && c.status !== "concluido").length,
+    contractsDone: [...db.contracts.values()].filter((c) => mine(c) && c.status === "concluido").length,
+    heldCents: [...db.payments.values()].filter((p) => mine(p) && p.status.startsWith("retido"))
+      .reduce((s, p) => s + p.amountCents, 0),
+    releasedCents: [...db.payments.values()].filter((p) => mine(p) && p.status.startsWith("liberado"))
+      .reduce((s, p) => s + p.amountCents, 0),
+    ratingCount: received.length,
+    ratingAvg: received.length
+      ? Math.round((received.reduce((s, r) => s + r.rating, 0) / received.length) * 10) / 10
+      : null,
+  };
+}
+
+// Notificações derivadas do estado atual (sem inventar eventos), como na demo.
+// Ids estáveis por entidade permitem marcar como lida sem aviso eterno.
+function buildNotifications(user) {
+  const list = [];
+  const jobTitle = (id) => db.jobs.get(id)?.title || "Serviço";
+  if (user.role === "empresa") {
+    for (const a of db.applications.values()) {
+      if (a.companyId === user.id && a.status === "pendente") list.push({
+        id: `n_${a.id}`, icon: "📥", tab: "candidaturas", title: "Nova candidatura",
+        detail: `${db.users.get(a.freelancerId)?.name || "Freelancer"} se candidatou a “${jobTitle(a.jobId)}”.`,
+      });
+    }
+  }
+  if (user.role === "freelancer") {
+    for (const a of db.applications.values()) {
+      if (a.freelancerId !== user.id) continue;
+      if (a.status === "aceita") list.push({
+        id: `n_${a.id}`, icon: "🎉", tab: "contratos", title: "Candidatura aceita",
+        detail: `Você foi contratado(a) para “${jobTitle(a.jobId)}”. Aguarde o código de check-in da empresa.`,
+      });
+      if (a.status === "recusada") list.push({
+        id: `n_${a.id}`, icon: "📭", tab: "candidaturas", title: "Candidatura não selecionada",
+        detail: `A vaga “${jobTitle(a.jobId)}” foi preenchida por outro freelancer. Continue explorando novas vagas.`,
+      });
+    }
+  }
+  for (const c of db.contracts.values()) {
+    if (c.companyId !== user.id && c.freelancerId !== user.id) continue;
+    if (c.status === "aguardando_checkin") list.push({
+      id: `n_ctr_${c.id}`, icon: "📷", tab: "contratos",
+      title: user.role === "empresa" ? "Gere o código de check-in" : "Check-in pendente",
+      detail: user.role === "empresa"
+        ? `Mostre o código MF- ao freelancer na chegada para “${jobTitle(c.jobId)}”.`
+        : `Na chegada, peça o código MF- à empresa para iniciar “${jobTitle(c.jobId)}”.`,
+    });
+    if (c.status === "em_execucao" && user.role === "empresa") list.push({
+      id: `n_exec_${c.id}`, icon: "🛠️", tab: "contratos", title: "Serviço em execução",
+      detail: `“${jobTitle(c.jobId)}” começou. Ao terminar, conclua para liberar o pagamento (simulado).`,
+    });
+    if (c.status === "concluido" && !db.reviews.some((r) => r.contractId === c.id && r.fromId === user.id)) list.push({
+      id: `n_rev_${c.id}`, icon: "⭐", tab: "avaliacoes", title: "Avalie o serviço concluído",
+      detail: `Conte como foi “${jobTitle(c.jobId)}” para fortalecer a reputação na plataforma.`,
+    });
+  }
+  for (const p of db.payments.values()) {
+    if ((p.companyId === user.id || p.freelancerId === user.id) && p.status.startsWith("liberado")) list.push({
+      id: `n_pay_${p.id}`, icon: "💸", tab: "pagamentos", title: "Pagamento liberado (simulado)",
+      detail: `Valor de “${jobTitle(db.contracts.get(p.contractId)?.jobId)}” liberado do escrow simulado.`,
+    });
+  }
+  const unread = db.messages.filter((m) => m.toId === user.id && !m.readAt);
+  if (unread.length) list.push({
+    id: `n_msg_${unread[unread.length - 1].id}`, icon: "💬", tab: "mensagens",
+    title: "Mensagens não lidas",
+    detail: `Você tem ${unread.length} mensagem(ns) não lida(s).`,
+  });
+  const readIds = db.readNotifications.get(user.id) || new Set();
+  return list.filter((n) => !readIds.has(n.id));
+}
 
 export const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
@@ -195,7 +290,9 @@ export const server = http.createServer(async (req, res) => {
       // expira rápido e não pode ser reutilizado (anti-replay).
       const nonce = newNonce();
       db.checkinNonces.set(nonce, { contractId: contract.id, freelancerId: contract.freelancerId, usedAt: null });
-      const token = issueToken({ purpose: "checkin", contractId: contract.id, freelancerId: contract.freelancerId, nonce }, 5 * 60);
+      // Prefixo MF- identifica o código do Meu Free (mesmo formato da demo);
+      // o QR carrega o código completo e o check-in aceita com ou sem prefixo.
+      const token = "MF-" + issueToken({ purpose: "checkin", contractId: contract.id, freelancerId: contract.freelancerId, nonce }, 5 * 60);
       const qrSvg = await QRCode.toString(token, { type: "svg", margin: 1, width: 260 });
       audit(user.id, "checkin.token_issued", contract.id);
       return send(res, 200, { token, qrSvg, expiresInSeconds: 300 }, origin);
@@ -205,7 +302,7 @@ export const server = http.createServer(async (req, res) => {
       if (rateLimited(ip, "checkin", 20)) return fail(res, 429, "Muitas tentativas de check-in.", origin);
       if (!requireRole(user, "freelancer")) return fail(res, 403, "Somente o freelancer contratado faz check-in.", origin);
       const { token } = await readJson(req);
-      const payload = verifyToken(String(token || "").trim());
+      const payload = verifyToken(String(token || "").trim().replace(/^MF-/i, ""));
       if (!payload || payload.purpose !== "checkin") return fail(res, 400, "QR inválido ou expirado. Peça um novo à empresa.", origin);
       if (payload.freelancerId !== user.id) return fail(res, 403, "Este QR foi emitido para outro freelancer.", origin);
       const record = db.checkinNonces.get(payload.nonce);
@@ -237,8 +334,82 @@ export const server = http.createServer(async (req, res) => {
     if (path === "/api/payments" && req.method === "GET") {
       const list = [...db.payments.values()]
         .filter((p) => p.companyId === user.id || p.freelancerId === user.id)
-        .map((p) => ({ ...p, jobTitle: db.jobs.get(db.contracts.get(p.contractId)?.jobId)?.title, freelancerName: db.users.get(p.freelancerId)?.name, companyName: db.users.get(p.companyId)?.name }));
+        .map(paymentView);
       return send(res, 200, { payments: list }, origin);
+    }
+
+    // ---------- Perfil, financeiro, avaliações e notificações (paridade com a demo) ----------
+    if (path === "/api/profile" && req.method === "GET") {
+      return send(res, 200, { user: publicUser(user), stats: profileStats(user) }, origin);
+    }
+
+    if (path === "/api/finance" && req.method === "GET") {
+      const payments = [...db.payments.values()]
+        .filter((p) => p.companyId === user.id || p.freelancerId === user.id)
+        .map(paymentView);
+      const sum = (list) => list.reduce((s, p) => s + p.amountCents, 0);
+      const held = payments.filter((p) => p.status.startsWith("retido"));
+      const released = payments.filter((p) => p.status.startsWith("liberado"));
+      // Escrow SIMULADO: nenhum dinheiro real é movimentado neste protótipo.
+      return send(res, 200, {
+        simulated: true,
+        totals: {
+          heldCents: sum(held), heldCount: held.length,
+          releasedCents: sum(released), releasedCount: released.length,
+          movedCents: sum(payments), count: payments.length,
+        },
+        payments,
+      }, origin);
+    }
+
+    if (path === "/api/reviews" && req.method === "GET") {
+      const pending = [...db.contracts.values()]
+        .filter((c) => (c.companyId === user.id || c.freelancerId === user.id) && c.status === "concluido"
+          && !db.reviews.some((r) => r.contractId === c.id && r.fromId === user.id))
+        .map((c) => ({
+          contractId: c.id,
+          jobTitle: db.jobs.get(c.jobId)?.title,
+          counterpartName: db.users.get(c.companyId === user.id ? c.freelancerId : c.companyId)?.name,
+        }));
+      return send(res, 200, {
+        received: db.reviews.filter((r) => r.toId === user.id).map(reviewView),
+        given: db.reviews.filter((r) => r.fromId === user.id).map(reviewView),
+        pending,
+      }, origin);
+    }
+    if (path === "/api/reviews" && req.method === "POST") {
+      const { contractId, rating, comment } = await readJson(req);
+      const contract = db.contracts.get(contractId);
+      // Terceiro sem vínculo não enxerga o contrato (404, sem vazar existência).
+      if (!contract || (contract.companyId !== user.id && contract.freelancerId !== user.id))
+        return fail(res, 404, "Contrato não encontrado.", origin);
+      if (contract.status !== "concluido")
+        return fail(res, 409, "Só é possível avaliar após a conclusão do serviço.", origin);
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5)
+        return fail(res, 400, "Escolha uma nota de 1 a 5 estrelas.", origin);
+      if (db.reviews.some((r) => r.contractId === contract.id && r.fromId === user.id))
+        return fail(res, 409, "Você já avaliou este contrato.", origin);
+      const review = {
+        id: newId("rev"), contractId: contract.id, fromId: user.id,
+        toId: contract.companyId === user.id ? contract.freelancerId : contract.companyId,
+        rating, comment: String(comment || "").trim().slice(0, 500),
+        createdAt: new Date().toISOString(),
+      };
+      db.reviews.push(review);
+      audit(user.id, "review.create", review.id);
+      return send(res, 201, { review: reviewView(review) }, origin);
+    }
+
+    if (path === "/api/notifications" && req.method === "GET") {
+      return send(res, 200, { notifications: buildNotifications(user) }, origin);
+    }
+    if (path === "/api/notifications/read" && req.method === "POST") {
+      const body = await readJson(req);
+      const ids = Array.isArray(body.ids) ? body.ids : (body.id ? [body.id] : []);
+      if (!db.readNotifications.has(user.id)) db.readNotifications.set(user.id, new Set());
+      const read = db.readNotifications.get(user.id);
+      for (const id of ids.slice(0, 200)) read.add(String(id).slice(0, 100));
+      return send(res, 200, { ok: true, read: read.size, notifications: buildNotifications(user) }, origin);
     }
 
     // ---------- Mensagens ----------

@@ -37,9 +37,8 @@ GitHub Pages) ganhou visual novo e telas novas, sem mudar as regras do produto:
 - Bancos salvos por versões anteriores da demo são migrados automaticamente
   (coleções novas criadas sem apagar os dados existentes).
 
-> As telas novas vivem na demonstração em arquivo único; o frontend/backend
-> separados ainda não têm as rotas de perfil/avaliações/notificações — é o
-> próximo passo para manter os dois em paridade.
+> Na época, as telas novas viviam só na demonstração. A paridade com o
+> frontend/backend separados foi feita em 2026-12-17 (seção abaixo).
 
 ## Correções rápidas (2026-12-17, após auditoria)
 
@@ -60,6 +59,34 @@ GitHub Pages) ganhou visual novo e telas novas, sem mudar as regras do produto:
 - **Resíduos de sessão**: logout limpa o destinatário de mensagem (`msgTo`) e a
   leitura de sessão/banco do `localStorage` é protegida contra dado corrompido
   ou formato inválido, sem travar a tela.
+
+## Paridade demo × sistema real (2026-12-17)
+
+O que se aprova na demo é o que o sistema real faz:
+
+- **Backend** ganhou as rotas `GET /api/profile`, `GET /api/finance`,
+  `GET/POST /api/reviews` e `GET /api/notifications` +
+  `POST /api/notifications/read`, com as mesmas regras da demo: avaliação só
+  após a conclusão, só pelas partes do contrato e uma por parte (duplicada =
+  `409`); notificações derivadas do estado (incl. candidatura recusada) e
+  marcáveis como lidas; financeiro calculado dos contratos e rotulado como
+  simulação (`simulated: true`). O código de check-in do backend também passou
+  a ter prefixo `MF-` (o QR carrega o código completo).
+- **Frontend separado** (`frontend/app.js` + `styles.css`) recebeu o visual novo
+  e as telas Perfil, Financeiro, Avaliações e Notificações consumindo a API real
+  (sem mock), com barra inferior no celular e o mesmo padrão de acessibilidade.
+  Textos que diferem entre demo e protótipo (ex.: onde os dados ficam) são
+  escolhidos pela flag `window.__MEU_FREE_DEMO__`, ligada só na demo gerada.
+- **Fonte única da demo**: `frontend/index.html` + `styles.css` + `app.js` +
+  `demo-mock.js` são a fonte; `npm run build:demo`
+  (`scripts/build-demo.mjs`) embute CSS/JS/mock e gera as cópias idênticas
+  `index.html` (raiz), `frontend/demo.html` e `../meu-free-demo.html`.
+  **Não edite as cópias geradas** — edite as fontes e rode o build (idempotente).
+- Testes: 10/10 no backend (novos: avaliações, perfil/reputação, notificações
+  com leitura, financeiro) + smoke do mock e dos servidores locais.
+
+Continua fora de produção: escrow simulado, dados do backend em memória, sem
+KYC/2FA/Pix real (veja `docs/SECURITY.md`).
 
 ## Como rodar o projeto completo
 
@@ -88,25 +115,30 @@ Contas de demonstração (senha `Demo@12345`):
 4. Em *Contratos e QR* → *Gerar QR de check-in* (válido por 5 minutos, uso único).
 5. Como **freelancer** → *Contratos e check-in* → escaneie com a câmera ou cole o código → serviço inicia.
    Tentar usar o mesmo QR de novo deve falhar (anti-replay).
-6. Como **empresa** → *Concluir e liberar pagamento* → veja em *Financeiro* (na demo) ou *Pagamentos/Recebimentos* (frontend separado).
+6. Como **empresa** → *Concluir e liberar pagamento* → veja em *Financeiro* e
+   avalie o serviço em *Avaliações* (os dois lados se avaliam uma vez).
+7. Confira *Perfil* (reputação) e *Notificações* (marque como lidas).
 
 ## Testes automatizados
 
 ```bash
-npm test   # 6 testes: CPF/CNPJ, cadastro, fluxo completo com QR, mensagens, aceite duplo recusado, leitura de mensagens
+npm test        # 10 testes: CPF/CNPJ, cadastro, fluxo completo com QR, mensagens, aceite duplo, leitura, avaliações, perfil, notificações, financeiro
+npm run build:demo  # regenera a demo em arquivo único a partir de frontend/ (fonte única)
 ```
 
 ## Estrutura (frontend e backend separados)
 
 ```
 meu-free/
-├── index.html           # demo em arquivo único (raiz) — é o que o GitHub Pages serve
-├── frontend/            # SPA (HTML/CSS/JS) + servidor estático de dev
-│   ├── index.html       # entrada do frontend separado (precisa de styles.css/app.js + backend)
-│   ├── styles.css
-│   ├── app.js           # telas: login/cadastro, dashboards, vagas, QR, pagamentos, mensagens
-│   ├── demo.html        # cópia idêntica do index.html da raiz (demo em arquivo único)
-│   ├── demo-mock.js     # mock da API usado pela demo (mesmo código embutido no demo.html)
+├── index.html           # demo em arquivo único (raiz) — GERADO, é o que o GitHub Pages serve
+├── scripts/
+│   └── build-demo.mjs   # gera a demo a partir da fonte única em frontend/
+├── frontend/            # SPA (HTML/CSS/JS) + servidor estático de dev — FONTE ÚNICA da interface
+│   ├── index.html       # casca do frontend separado (precisa de styles.css/app.js + backend)
+│   ├── styles.css       # visual novo (também embutido na demo gerada)
+│   ├── app.js           # telas: login/cadastro, dashboards, vagas, QR, financeiro, mensagens, notificações, avaliações, perfil
+│   ├── demo.html        # demo em arquivo único — GERADO por npm run build:demo, não editar
+│   ├── demo-mock.js     # mock da API da demo (espelha as rotas/regras do backend)
 │   └── server.mjs
 ├── backend/             # API REST (Node.js, sem framework; única dep: qrcode)
 │   ├── src/
@@ -134,10 +166,16 @@ meu-free/
 | GET | `/api/applications` | ambos | Candidaturas do usuário |
 | POST | `/api/applications/:id/accept` | empresa | Aceita, cria contrato + escrow simulado, recusa as demais candidaturas da vaga (2º aceite = 409) |
 | GET | `/api/contracts` | ambos | Contratos do usuário |
-| POST | `/api/contracts/:id/checkin-token` | empresa | Gera QR assinado (5 min, uso único) |
+| POST | `/api/contracts/:id/checkin-token` | empresa | Gera QR assinado `MF-…` (5 min, uso único) |
 | POST | `/api/checkin` | freelancer | Valida QR e inicia o serviço |
 | POST | `/api/contracts/:id/complete` | empresa | Conclui e libera pagamento (simulado) |
 | GET | `/api/payments` | ambos | Pagamentos/recebimentos |
+| GET | `/api/finance` | ambos | Totais retidos/liberados/movimentados + pagamentos (`simulated: true`) |
+| GET | `/api/profile` | ambos | Conta (documento mascarado), reputação e resumo de atividade |
+| GET | `/api/reviews` | ambos | Avaliações recebidas/feitas e pendentes de avaliar |
+| POST | `/api/reviews` | partes do contrato | Avalia (1–5) após a conclusão; duplicada = 409 |
+| GET | `/api/notifications` | ambos | Avisos derivados do estado, sem os já lidos |
+| POST | `/api/notifications/read` | ambos | Marca notificações como lidas (`{ids:[...]}`) |
 | GET/POST | `/api/messages` | ambos | Mensagens empresa ↔ freelancer (com `readAt`) |
 | POST | `/api/messages/read` | ambos | Marca as mensagens recebidas como lidas |
 | GET | `/api/dashboard` | ambos | Indicadores do dashboard (`messages` = não lidas) |
