@@ -26,6 +26,23 @@ const login = async (email) => {
   return tokenCache.get(email);
 };
 
+// Nova semântica (2026-12-17): criar a vaga NÃO publica nem cobra — ela nasce
+// "aguardando_pagamento" e só fica aberta após confirmar o pagamento simulado.
+// Os testes de fluxo usam createPublishedJob (criar + pagar) para chegar ao
+// mesmo ponto de antes; os testes novos cobrem a etapa de pagamento em si.
+const createJob = (empresa, body) => call("/api/jobs", { method: "POST", token: empresa.token, body });
+const payJob = (empresa, jobId) => call(`/api/jobs/${jobId}/pay-simulated`, { method: "POST", token: empresa.token });
+async function createPublishedJob(empresa, body) {
+  const created = await createJob(empresa, body);
+  assert.equal(created.status, 201);
+  assert.equal(created.data.job.status, "aguardando_pagamento");
+  const paid = await payJob(empresa, created.data.job.id);
+  assert.equal(paid.status, 200);
+  assert.equal(paid.data.job.status, "aberta");
+  assert.equal(paid.data.job.payment.status, "retido_escrow_simulado");
+  return paid;
+}
+
 test("validação CPF/CNPJ (dígitos verificadores)", () => {
   assert.equal(isValidCPF("529.982.247-25"), true);
   assert.equal(isValidCPF("111.111.111-11"), false);
@@ -46,8 +63,7 @@ test("fluxo completo: vaga -> candidatura -> aceite/escrow -> QR uso único -> c
   const freelancer = await login("freelancer@demo.com");
   assert.ok(empresa.token && freelancer.token);
 
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Teste QR", category: "Tecnologia", location: "SP", description: "Serviço de teste", budgetCents: 50000 } });
-  assert.equal(job.status, 201);
+  const job = await createPublishedJob(empresa, { title: "Teste QR", category: "Tecnologia", location: "SP", description: "Serviço de teste", budgetCents: 50000 });
 
   // Empresa não pode se candidatar (RBAC).
   const forbidden = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: empresa.token, body: {} });
@@ -103,8 +119,7 @@ test("aceite duplo recusado: segunda candidatura da mesma vaga não gera contrat
   const outro = await call("/api/auth/register", { method: "POST", body: { role: "freelancer", name: "Outro Freelancer", email: "outro@teste.com", password: "SenhaForte123", document: "11144477735" } });
   assert.equal(outro.status, 201);
 
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Vaga disputa", category: "Tecnologia", location: "SP", description: "Serviço de teste", budgetCents: 40000 } });
-  assert.equal(job.status, 201);
+  const job = await createPublishedJob(empresa, { title: "Vaga disputa", category: "Tecnologia", location: "SP", description: "Serviço de teste", budgetCents: 40000 });
   const app1 = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: { message: "Eu faço" } });
   const app2 = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: outro.data.token, body: { message: "Eu também" } });
   assert.equal(app1.status, 201);
@@ -145,8 +160,7 @@ test("mensagens com leitura: contador de não lidas zera após marcar como lidas
 
 // Fluxo auxiliar: cria vaga, candidatura, aceite, check-in e conclusão.
 async function completedContract(empresa, freelancer, budgetCents = 60000) {
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Serviço paridade", category: "Tecnologia", location: "SP", description: "Teste", budgetCents } });
-  assert.equal(job.status, 201);
+  const job = await createPublishedJob(empresa, { title: "Serviço paridade", category: "Tecnologia", location: "SP", description: "Teste", budgetCents });
   const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: { message: "Faço" } });
   assert.equal(app.status, 201);
   const accepted = await call(`/api/applications/${app.data.application.id}/accept`, { method: "POST", token: empresa.token });
@@ -168,7 +182,7 @@ test("avaliações: válida após conclusão; antes, duplicada e terceiro são r
   assert.ok(terceiro.token);
 
   // Contrato ainda não concluído: avaliação recusada.
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Avaliação cedo", category: "Design", location: "Remoto", description: "Teste", budgetCents: 30000 } });
+  const job = await createPublishedJob(empresa, { title: "Avaliação cedo", category: "Design", location: "Remoto", description: "Teste", budgetCents: 30000 });
   const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} });
   const accepted = await call(`/api/applications/${app.data.application.id}/accept`, { method: "POST", token: empresa.token });
   const early = await call("/api/reviews", { method: "POST", token: empresa.token, body: { contractId: accepted.data.contract.id, rating: 5 } });
@@ -218,7 +232,7 @@ test("perfil e reputação: documento mascarado e média das avaliações", asyn
 test("notificações derivadas do estado, com marcar como lida sem aviso eterno", async () => {
   const empresa = await login("empresa@demo.com");
   const freelancer = await login("freelancer@demo.com");
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Vaga notificação", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 25000 } });
+  const job = await createPublishedJob(empresa, { title: "Vaga notificação", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 25000 });
   const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} });
   assert.equal(app.status, 201);
 
@@ -256,8 +270,7 @@ test("financeiro calculado dos contratos, rotulado como simulação", async () =
 
 // ---------- Taxa de 10%, estornos, crédito, 48h e disputa ----------
 async function acceptedContract(empresa, freelancer, budgetCents = 10000, title = "Serviço taxa") {
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title, category: "Tecnologia", location: "SP", description: "Teste", budgetCents } });
-  assert.equal(job.status, 201);
+  const job = await createPublishedJob(empresa, { title, category: "Tecnologia", location: "SP", description: "Teste", budgetCents });
   const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} });
   assert.equal(app.status, 201);
   const accepted = await call(`/api/applications/${app.data.application.id}/accept`, { method: "POST", token: empresa.token });
@@ -272,17 +285,53 @@ async function checkedInContract(empresa, freelancer, budgetCents = 10000) {
   return { job, contract };
 }
 
-test("taxa de 10%: diária 100 -> taxa 10 -> total 110 retido na criação; arredondamento em centavos", async () => {
+test("pagamento simulado: vaga nasce aguardando, invisível e sem candidatura; confirmar publica e retém diária+taxa", async () => {
   const empresa = await login("empresa@demo.com");
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Diária cem", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 } });
+  const freelancer = await login("freelancer@demo.com");
+  const financeBefore = await call("/api/finance", { token: empresa.token });
+  const job = await createJob(empresa, { title: "Diária cem", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 });
   assert.equal(job.status, 201);
   assert.equal(job.data.job.dailyCents, 10000);
   assert.equal(job.data.job.feeCents, 1000);
   assert.equal(job.data.job.totalCents, 11000);
-  assert.equal(job.data.job.payment.status, "retido_escrow_simulado");
-  assert.equal(job.data.job.payment.feeStatus, "retida");
+  // Ainda NÃO publicada nem retida: aguardando o pagamento simulado.
+  assert.equal(job.data.job.status, "aguardando_pagamento");
+  assert.equal(job.data.job.payment.status, "aguardando_pagamento_simulado");
+  assert.match(job.data.job.simulatedPixCode, /^SIMULADO-/);
+  assert.equal(job.data.job.chargedCents, 11000 - job.data.job.creditAppliedCents);
+
+  // Invisível para freelancers e candidatura recusada antes do pagamento.
+  const publicJobs = await call("/api/jobs");
+  assert.ok(!publicJobs.data.jobs.some((j) => j.id === job.data.job.id));
+  const earlyApply = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} });
+  assert.equal(earlyApply.status, 409);
+  // Pendente não conta como retido no financeiro.
+  const financePending = await call("/api/finance", { token: empresa.token });
+  assert.equal(financePending.data.totals.heldCents, financeBefore.data.totals.heldCents);
+  assert.equal(financePending.data.totals.pendingPaymentCount, financeBefore.data.totals.pendingPaymentCount + 1);
+  // Aviso de pagamento pendente para a empresa.
+  const notif = await call("/api/notifications", { token: empresa.token });
+  assert.ok(notif.data.notifications.some((n) => n.title === "Pagamento simulado pendente"));
+
+  // Freelancer não paga vaga de empresa (403).
+  assert.equal((await call(`/api/jobs/${job.data.job.id}/pay-simulated`, { method: "POST", token: freelancer.token })).status, 403);
+
+  // Confirmar o pagamento simulado publica e retém o total.
+  const paid = await payJob(empresa, job.data.job.id);
+  assert.equal(paid.status, 200);
+  assert.equal(paid.data.job.status, "aberta");
+  assert.ok(paid.data.job.paidAt && paid.data.job.publishedAt);
+  assert.equal(paid.data.job.payment.status, "retido_escrow_simulado");
+  assert.equal(paid.data.job.payment.feeStatus, "retida");
+  const publicAfter = await call("/api/jobs");
+  assert.ok(publicAfter.data.jobs.some((j) => j.id === job.data.job.id));
+  const financeAfter = await call("/api/finance", { token: empresa.token });
+  assert.equal(financeAfter.data.totals.heldCents, financeBefore.data.totals.heldCents + 11000);
+
+  // Pagar de novo: recusado.
+  assert.equal((await payJob(empresa, job.data.job.id)).status, 409);
   // Arredondamento: 9999 * 10% = 999,9 -> 1000 centavos.
-  const odd = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Diária ímpar", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 9999 } });
+  const odd = await createJob(empresa, { title: "Diária ímpar", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 9999 });
   assert.equal(odd.data.job.feeCents, 1000);
   assert.equal(odd.data.job.totalCents, 10999);
 });
@@ -291,7 +340,7 @@ test("vaga não preenchida: cancelar estorna 100% e encerra candidaturas", async
   const empresa = await login("empresa@demo.com");
   const freelancer = await login("freelancer@demo.com");
   const before = await call("/api/finance", { token: empresa.token });
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Cancelar vaga", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 } });
+  const job = await createPublishedJob(empresa, { title: "Cancelar vaga", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 });
   const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} });
   assert.equal(app.status, 201);
 
@@ -302,7 +351,7 @@ test("vaga não preenchida: cancelar estorna 100% e encerra candidaturas", async
   assert.equal(cancelled.status, 200);
   assert.equal(cancelled.data.job.status, "cancelada");
   assert.equal(cancelled.data.job.payment.status, "estornado_simulado");
-  assert.equal(cancelled.data.job.payment.refundedCents, 11000); // 100%: diária + taxa
+  assert.equal(cancelled.data.job.payment.refundedCents, cancelled.data.job.chargedCents); // 100% do cobrado (diária + taxa − crédito)
 
   // Cancelar de novo e candidatar-se à vaga cancelada: recusados.
   assert.equal((await call(`/api/jobs/${job.data.job.id}/cancel`, { method: "POST", token: empresa.token })).status, 409);
@@ -316,7 +365,7 @@ test("vaga não preenchida: cancelar estorna 100% e encerra candidaturas", async
   const notif = await call("/api/notifications", { token: freelancer.token });
   assert.ok(notif.data.notifications.some((n) => n.title === "Vaga cancelada pela empresa"));
   const after = await call("/api/finance", { token: empresa.token });
-  assert.equal(after.data.totals.refundedCents, before.data.totals.refundedCents + 11000);
+  assert.equal(after.data.totals.refundedCents, before.data.totals.refundedCents + cancelled.data.job.chargedCents);
 });
 
 test("cancelar após aceite (antes do check-in): diária estornada, taxa vira crédito aplicado na próxima vaga", async () => {
@@ -337,12 +386,19 @@ test("cancelar após aceite (antes do check-in): diária estornada, taxa vira cr
   const mid = await call("/api/finance", { token: empresa.token });
   assert.equal(mid.data.totals.creditBalanceCents, before.data.totals.creditBalanceCents + 1000);
 
-  // Próxima vaga abate o crédito automaticamente: total 11000, crédito 1000+anterior.
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Usa crédito", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 } });
+  // Próxima vaga reserva o crédito automaticamente: total 11000, crédito 1000+anterior.
+  const job = await createJob(empresa, { title: "Usa crédito", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 });
+  assert.equal(job.data.job.status, "aguardando_pagamento");
   assert.equal(job.data.job.creditAppliedCents, Math.min(mid.data.totals.creditBalanceCents, 11000));
   assert.equal(job.data.job.chargedCents, 11000 - job.data.job.creditAppliedCents);
+  const reserved = await call("/api/finance", { token: empresa.token });
+  assert.equal(reserved.data.totals.creditBalanceCents, mid.data.totals.creditBalanceCents - job.data.job.creditAppliedCents);
+  assert.equal(reserved.data.totals.creditReservedCents, job.data.job.creditAppliedCents);
+  // Confirmar o pagamento consome o crédito de fato e publica a vaga.
+  const paid = await payJob(empresa, job.data.job.id);
+  assert.equal(paid.data.job.status, "aberta");
   const after = await call("/api/finance", { token: empresa.token });
-  assert.equal(after.data.totals.creditBalanceCents, mid.data.totals.creditBalanceCents - job.data.job.creditAppliedCents);
+  assert.equal(after.data.totals.creditBalanceCents, reserved.data.totals.creditBalanceCents);
 
   // Transição inválida: cancelar contrato já cancelado.
   assert.equal((await call(`/api/contracts/${contract.id}/cancel`, { method: "POST", token: empresa.token })).status, 409);
@@ -446,6 +502,72 @@ test("contestação congela; retirar libera e aceitar estorno devolve diária + 
   assert.equal(refunded.data.contract.status, "cancelado");
   assert.equal(refunded.data.contract.payment.refundedCents, 10000);
   assert.equal(refunded.data.contract.payment.creditGeneratedCents, 1000);
+});
+
+test("cancelar aguardando pagamento: sem cobrança, crédito reservado restaurado e RBAC de terceiro", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const outraEmpresa = await call("/api/auth/register", { method: "POST", body: { role: "empresa", name: "Outra Empresa Ltda", email: "outra@empresa.com", password: "SenhaForte123", document: "04252011000110" } });
+  assert.equal(outraEmpresa.status, 201);
+
+  // Gera crédito (taxa de contrato cancelado) para reservar na vaga seguinte.
+  const { contract } = await acceptedContract(empresa, freelancer, 10000, "Gera crédito p/ reserva");
+  await call(`/api/contracts/${contract.id}/cancel`, { method: "POST", token: empresa.token });
+  const before = await call("/api/finance", { token: empresa.token });
+  assert.ok(before.data.totals.creditBalanceCents >= 1000);
+
+  const job = await createJob(empresa, { title: "Cancelar sem pagar", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 });
+  assert.equal(job.data.job.status, "aguardando_pagamento");
+  assert.ok(job.data.job.creditAppliedCents > 0);
+  const reserved = await call("/api/finance", { token: empresa.token });
+  assert.equal(reserved.data.totals.creditBalanceCents, before.data.totals.creditBalanceCents - job.data.job.creditAppliedCents);
+  assert.equal(reserved.data.totals.heldCents, before.data.totals.heldCents);
+
+  // Terceiro (outra empresa) não paga nem cancela: 404 sem vazar a vaga.
+  assert.equal((await payJob(outraEmpresa.data, job.data.job.id)).status, 404);
+  assert.equal((await call(`/api/jobs/${job.data.job.id}/cancel`, { method: "POST", token: outraEmpresa.data.token })).status, 404);
+
+  const cancelled = await call(`/api/jobs/${job.data.job.id}/cancel`, { method: "POST", token: empresa.token });
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.data.job.status, "cancelada");
+  assert.equal(cancelled.data.job.payment.status, "cancelado_sem_cobranca");
+  assert.equal(cancelled.data.job.payment.refundedCents, 0); // nada foi cobrado, nada a estornar
+
+  const after = await call("/api/finance", { token: empresa.token });
+  assert.equal(after.data.totals.creditBalanceCents, before.data.totals.creditBalanceCents); // crédito restaurado
+  assert.equal(after.data.totals.refundedCents, before.data.totals.refundedCents);
+  assert.equal(after.data.totals.heldCents, before.data.totals.heldCents);
+  assert.equal(after.data.totals.pendingPaymentCount, before.data.totals.pendingPaymentCount);
+
+  // Pagar vaga cancelada e cancelar de novo: recusados.
+  assert.equal((await payJob(empresa, job.data.job.id)).status, 409);
+  assert.equal((await call(`/api/jobs/${job.data.job.id}/cancel`, { method: "POST", token: empresa.token })).status, 409);
+
+  const notif = await call("/api/notifications", { token: empresa.token });
+  assert.ok(notif.data.notifications.some((n) => n.title === "Vaga cancelada sem cobrança (simulado)"));
+});
+
+test("crédito cobre 100% do total: pagamento simulado de R$ 0,00 publica a vaga", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  // Crédito grande: taxa de R$ 200 de um contrato cancelado antes do check-in.
+  const { contract } = await acceptedContract(empresa, freelancer, 200000, "Gera crédito grande");
+  await call(`/api/contracts/${contract.id}/cancel`, { method: "POST", token: empresa.token });
+  const before = await call("/api/finance", { token: empresa.token });
+  assert.ok(before.data.totals.creditBalanceCents >= 11000);
+
+  const job = await createJob(empresa, { title: "Crédito cobre tudo", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 });
+  assert.equal(job.data.job.creditAppliedCents, 11000);
+  assert.equal(job.data.job.chargedCents, 0);
+
+  const paid = await payJob(empresa, job.data.job.id);
+  assert.equal(paid.status, 200);
+  assert.equal(paid.data.job.status, "aberta");
+  assert.equal(paid.data.job.payment.status, "retido_escrow_simulado");
+  assert.equal(paid.data.job.payment.chargedCents, 0);
+  const after = await call("/api/finance", { token: empresa.token });
+  assert.equal(after.data.totals.creditBalanceCents, before.data.totals.creditBalanceCents - 11000);
+  assert.equal(after.data.totals.heldCents, before.data.totals.heldCents + 11000);
 });
 
 test.after(() => server.close());

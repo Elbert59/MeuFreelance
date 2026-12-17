@@ -32,7 +32,8 @@
       const feeCents = Math.round(j.budgetCents * 0.10);
       return { id: uid("job"), companyId: empresa.id, ...j, dailyCents: j.budgetCents, feeCents,
         totalCents: j.budgetCents + feeCents, creditAppliedCents: 0, chargedCents: j.budgetCents + feeCents,
-        status: "aberta", createdAt: new Date().toISOString(), cancelledAt: null };
+        simulatedPixCode: null, status: "aberta", createdAt: new Date().toISOString(),
+        paidAt: new Date().toISOString(), publishedAt: new Date().toISOString(), cancelledAt: null };
     });
     return {
       users: [empresa, freelancer],
@@ -40,9 +41,9 @@
       applications: [], contracts: [],
       payments: seedJobs.map((j) => ({ id: uid("pay"), jobId: j.id, contractId: null, companyId: empresa.id,
         freelancerId: null, amountCents: j.dailyCents, dailyCents: j.dailyCents, feeCents: j.feeCents,
-        totalCents: j.totalCents, creditAppliedCents: 0, chargedCents: j.totalCents,
+        totalCents: j.totalCents, creditAppliedCents: 0, chargedCents: j.totalCents, simulatedPixCode: null,
         status: "retido_escrow_simulado", feeStatus: "retida", refundedCents: 0, creditGeneratedCents: 0,
-        releasedCents: 0, feeCapturedCents: 0, createdAt: j.createdAt, releasedAt: null, refundedAt: null,
+        releasedCents: 0, feeCapturedCents: 0, createdAt: j.createdAt, paidAt: j.paidAt, releasedAt: null, refundedAt: null,
         creditGeneratedAt: null, autoReleased: false })),
       messages: [], reviews: [], credits: [], nonces: {}, readNotifications: {},
     };
@@ -70,6 +71,17 @@
     pay.releasedCents = pay.status.startsWith("liberado") ? pay.dailyCents : 0;
     pay.feeCapturedCents = pay.status.startsWith("liberado") ? pay.feeCents : 0;
     pay.refundedAt = null; pay.creditGeneratedAt = null; pay.autoReleased = false; } });
+  // Migração pagamento simulado: vagas antigas já abertas continuam abertas
+  // (pagamento considerado confirmado na época); campos novos ganham padrão.
+  db.jobs.forEach((j) => { if (j) {
+    if (j.simulatedPixCode === undefined) j.simulatedPixCode = null;
+    if (j.paidAt === undefined) j.paidAt = j.status === "aguardando_pagamento" ? null : (j.createdAt || null);
+    if (j.publishedAt === undefined) j.publishedAt = j.status === "aguardando_pagamento" ? null : (j.createdAt || null);
+  } });
+  db.payments.forEach((pay) => { if (pay) {
+    if (pay.simulatedPixCode === undefined) pay.simulatedPixCode = null;
+    if (pay.paidAt === undefined) pay.paidAt = pay.status === "aguardando_pagamento_simulado" ? null : (pay.createdAt || null);
+  } });
   db.contracts.forEach((c) => { if (c) { c.checkoutAt = c.checkoutAt || null;
     c.confirmDeadlineAt = c.confirmDeadlineAt || null; c.cancelledBy = c.cancelledBy || null;
     c.dispute = c.dispute || null; c.autoReleased = !!c.autoReleased; } });
@@ -208,6 +220,7 @@
         activeContracts: db.contracts.filter((c) => mine(c) && ACTIVE.includes(c.status)).length,
         paymentsHeldCents: db.payments.filter((p) => mine(p) && p.status.startsWith("retido")).reduce((s, p) => s + (p.totalCents ?? p.amountCents), 0),
         creditBalanceCents: me.role === "empresa" ? creditBalance(me.id) : 0,
+        pendingPayments: me.role === "empresa" ? db.jobs.filter((j) => j.companyId === me.id && j.status === "aguardando_pagamento").length : 0,
         messages: db.messages.filter((m) => m.toId === me.id && !m.readAt).length });
     }
     if (path === "jobs" && method === "POST") {
@@ -217,36 +230,71 @@
       const dailyCents = body.budgetCents;
       const feeCents = feeFor(dailyCents);
       const totalCents = dailyCents + feeCents;
+      // Vaga nasce AGUARDANDO PAGAMENTO simulado (invisível para freelancers);
+      // crédito reservado agora, consumido na confirmação, restaurado se
+      // cancelar antes de pagar. Código Pix FICTÍCIO, nunca um payload real.
       const creditAppliedCents = consumeCredit(me.id, Math.min(creditBalance(me.id), totalCents));
+      const simulatedPixCode = "SIMULADO-MEU-FREE-" + uid("").slice(1, 13).toUpperCase();
       const job = { id: uid("job"), companyId: me.id, title: body.title, category: body.category, location: body.location, description: body.description, budgetCents: body.budgetCents,
         dailyCents, feeCents, totalCents, creditAppliedCents, chargedCents: totalCents - creditAppliedCents,
-        status: "aberta", createdAt: new Date().toISOString(), cancelledAt: null };
+        simulatedPixCode, status: "aguardando_pagamento", createdAt: new Date().toISOString(),
+        paidAt: null, publishedAt: null, cancelledAt: null };
       db.jobs.push(job);
       const payment = { id: uid("pay"), jobId: job.id, contractId: null, companyId: me.id, freelancerId: null,
         amountCents: dailyCents, dailyCents, feeCents, totalCents, creditAppliedCents,
-        chargedCents: job.chargedCents, status: "retido_escrow_simulado", feeStatus: "retida",
+        chargedCents: job.chargedCents, simulatedPixCode,
+        status: "aguardando_pagamento_simulado", feeStatus: "aguardando_pagamento",
         refundedCents: 0, creditGeneratedCents: 0, releasedCents: 0, feeCapturedCents: 0,
-        createdAt: job.createdAt, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
+        createdAt: job.createdAt, paidAt: null, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
       db.payments.push(payment); save();
       return reply(201, { job: { ...jobView(job), payment } });
     }
     let m;
+    if ((m = path.match(/^jobs\/([^/]+)\/pay-simulated$/)) && method === "POST") {
+      if (me.role !== "empresa") return err(403, "Somente a empresa dona da vaga confirma o pagamento simulado.");
+      const job = db.jobs.find((j) => j.id === m[1]);
+      if (!job || job.companyId !== me.id) return err(404, "Vaga não encontrada.");
+      if (job.status !== "aguardando_pagamento")
+        return err(409, job.status === "cancelada" ? "Vaga cancelada: não é possível pagar." : "Pagamento simulado já confirmado para esta vaga.");
+      // Confirma o pagamento SIMULADO: publica a vaga e retém o total em escrow.
+      const now = new Date().toISOString();
+      job.status = "aberta"; job.paidAt = now; job.publishedAt = now;
+      const payment = paymentOfJob(job.id);
+      if (payment) { payment.status = "retido_escrow_simulado"; payment.feeStatus = "retida"; payment.paidAt = now; }
+      save();
+      return reply(200, { job: { ...jobView(job), payment } });
+    }
     if ((m = path.match(/^jobs\/([^/]+)\/cancel$/)) && method === "POST") {
       if (me.role !== "empresa") return err(403, "Somente a empresa cancela a vaga.");
       const job = db.jobs.find((j) => j.id === m[1]);
       if (!job || job.companyId !== me.id) return err(404, "Vaga não encontrada.");
-      if (job.status !== "aberta") return err(409, "Só é possível cancelar uma vaga aberta e não preenchida.");
+      if (!["aguardando_pagamento", "aberta"].includes(job.status))
+        return err(409, "Só é possível cancelar uma vaga aguardando pagamento ou aberta e não preenchida.");
+      const awaitingPayment = job.status === "aguardando_pagamento";
       job.status = "cancelada"; job.cancelledAt = new Date().toISOString();
       db.applications.forEach((a) => { if (a.jobId === job.id && a.status === "pendente") { a.status = "recusada"; a.closedReason = "vaga_cancelada"; } });
       const payment = paymentOfJob(job.id);
-      if (payment) refundFull(payment);
+      if (awaitingPayment) {
+        // Antes de pagar: nenhuma cobrança foi feita; crédito reservado volta.
+        if (payment) {
+          payment.status = "cancelado_sem_cobranca"; payment.feeStatus = "sem_cobranca";
+          payment.refundedCents = 0; payment.creditGeneratedCents = payment.creditAppliedCents;
+          if (payment.creditAppliedCents > 0) {
+            grantCredit(payment.companyId, payment.creditAppliedCents, "credito_restaurado_cancelamento_sem_pagamento");
+            payment.creditGeneratedAt = job.cancelledAt;
+          }
+        }
+      } else if (payment) refundFull(payment);
       save();
       return reply(200, { job: { ...jobView(job), payment } });
     }
     if ((m = path.match(/^jobs\/([^/]+)\/apply$/)) && method === "POST") {
       if (me.role !== "freelancer") return err(403, "Somente freelancers se candidatam.");
       const job = db.jobs.find((j) => j.id === m[1]);
-      if (!job || job.status !== "aberta") return err(404, "Vaga não disponível.");
+      if (!job) return err(404, "Vaga não disponível.");
+      if (job.status === "aguardando_pagamento")
+        return err(409, "Vaga aguardando o pagamento simulado da empresa: ainda não foi publicada.");
+      if (job.status !== "aberta") return err(404, "Vaga não disponível.");
       if (db.applications.some((a) => a.jobId === job.id && a.freelancerId === me.id)) return err(409, "Você já se candidatou a esta vaga.");
       const app = { id: uid("app"), jobId: job.id, companyId: job.companyId, freelancerId: me.id, message: body.message || "", status: "pendente" };
       db.applications.push(app); save();
@@ -379,6 +427,8 @@
         .filter((p) => p.companyId === me.id || p.freelancerId === me.id)
         .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === (p.jobId || db.contracts.find((c) => c.id === p.contractId)?.jobId))?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name }));
       const held = payments.filter((p) => p.status.startsWith("retido"));
+      const pendingPay = payments.filter((p) => p.status === "aguardando_pagamento_simulado");
+      const moved = payments.filter((p) => !["aguardando_pagamento_simulado", "cancelado_sem_cobranca"].includes(p.status));
       const released = payments.filter((p) => p.status.startsWith("liberado"));
       const refunded = payments.filter((p) => p.status === "estornado_simulado");
       const sumBy = (list, f) => list.reduce((x, p) => x + (f(p) || 0), 0);
@@ -390,7 +440,9 @@
         refundedCents: sumBy(refunded, (p) => p.refundedCents), refundedCount: refunded.length,
         creditGeneratedCents: sumBy(payments, (p) => p.creditGeneratedCents),
         creditBalanceCents: me.role === "empresa" ? creditBalance(me.id) : 0,
-        movedCents: sumBy(payments, (p) => p.totalCents ?? p.amountCents), count: payments.length,
+        pendingPaymentCents: sumBy(pendingPay, (p) => p.chargedCents), pendingPaymentCount: pendingPay.length,
+        creditReservedCents: sumBy(pendingPay, (p) => p.creditAppliedCents),
+        movedCents: sumBy(moved, (p) => p.totalCents ?? p.amountCents), count: moved.length,
       }, credits: me.role === "empresa" ? db.credits.filter((c) => c.companyId === me.id) : [], payments });
     }
     if (path === "profile") {
@@ -484,6 +536,18 @@
           list.push({ id: "n_rev_" + c.id, icon: "⭐", tab: "avaliacoes",
             title: "Avalie o serviço concluído", detail: `Conte como foi “${jobTitle(c.jobId)}” para fortalecer a reputação na plataforma.` });
       });
+      if (me.role === "empresa") db.jobs.filter((j) => j.companyId === me.id && j.status === "aguardando_pagamento")
+        .forEach((j) => list.push({ id: "n_jobpay_" + j.id, icon: "🧾", tab: "vagas",
+          title: "Pagamento simulado pendente",
+          detail: `A vaga “${j.title}” ainda não foi publicada: confirme o pagamento simulado em Minhas vagas para ela ficar visível aos freelancers.` }));
+      db.payments.filter((p) => p.companyId === me.id && p.paidAt && p.simulatedPixCode && p.status.startsWith("retido"))
+        .forEach((p) => list.push({ id: "n_paid_" + p.id, icon: "✅", tab: "vagas",
+          title: "Pagamento simulado confirmado — vaga publicada",
+          detail: `“${jobTitle(p.jobId)}” está aberta para candidaturas e o total está retido em escrow simulado.` }));
+      db.payments.filter((p) => p.companyId === me.id && p.status === "cancelado_sem_cobranca")
+        .forEach((p) => list.push({ id: "n_nopay_" + p.id, icon: "🚫", tab: "pagamentos",
+          title: "Vaga cancelada sem cobrança (simulado)",
+          detail: `“${jobTitle(p.jobId)}” foi cancelada antes do pagamento simulado: nenhuma cobrança foi feita${p.creditAppliedCents ? " e o crédito reservado foi restaurado" : ""}.` }));
       db.payments.filter((p) => (p.companyId === me.id || p.freelancerId === me.id) && p.status.startsWith("liberado"))
         .forEach((p) => list.push({ id: "n_pay_" + p.id, icon: "💸", tab: "pagamentos",
           title: p.autoReleased ? "Diária liberada automaticamente (simulado)" : "Pagamento liberado (simulado)",

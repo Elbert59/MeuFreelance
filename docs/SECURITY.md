@@ -18,7 +18,11 @@
 - **Privacidade**: CPF/CNPJ mascarado para outros usuários; limite de tamanho de payload/mensagens.
 - **Auditoria**: registro das ações críticas (cadastro, login, vaga, aceite, QR, check-in, liberação, avaliação).
 - **Regras financeiras com transição de estado**: taxa de 10% só da empresa,
-  total retido na criação da vaga, estorno de 100% em vaga não preenchida,
+  vaga nasce aguardando o **pagamento simulado** (código Pix fictício
+  `SIMULADO-…`, nunca um payload Pix válido; invisível e sem candidaturas até
+  confirmar, só a empresa dona paga/cancela, pagar de novo = 409, cancelar
+  antes de pagar não cobra nada e restaura o crédito reservado), total retido
+  após a confirmação, estorno de 100% em vaga não preenchida,
   cancelamento/falta com diária estornada e taxa em crédito, checkout com
   confirmação em 48h e liberação automática, contestação que congela o valor.
   Só as partes agem no contrato (terceiro recebe 404), transição inválida
@@ -40,7 +44,10 @@
 3. **Pagamentos regulados**: nunca movimentar dinheiro sem PSP/instituição de pagamento
    autorizada pelo Banco Central. Usar Pix/cartão com split/escrow do PSP (diária ao
    freelancer, taxa de 10% à plataforma), webhooks com assinatura verificada,
-   `idempotency-key` em toda operação financeira e conciliação. A taxa precisa
+   `idempotency-key` em toda operação financeira e conciliação. A vaga só
+   publica após o webhook assinado do PSP confirmar o Pix (com expiração do
+   QR e reconciliação de pagamentos pendentes); nunca confiar na confirmação
+   do cliente. A taxa precisa
    cobrir custo do PSP/split e impostos sobre a taxa (nota sobre os R$ 10, não
    sobre os R$ 110) — validar com contador/advogado, sem presumir alíquota.
    Disputa em produção exige mediação administrativa com evidências e prazos

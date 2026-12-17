@@ -51,14 +51,17 @@ function seed() {
     const feeCents = Math.round(j.budgetCents * 0.10);
     const job = { id: newId("job"), companyId: empresa.id, status: "aberta", createdAt: new Date().toISOString(), ...j,
       dailyCents: j.budgetCents, feeCents, totalCents: j.budgetCents + feeCents, creditAppliedCents: 0,
-      chargedCents: j.budgetCents + feeCents, cancelledAt: null };
+      chargedCents: j.budgetCents + feeCents, simulatedPixCode: null,
+      paidAt: new Date().toISOString(), publishedAt: new Date().toISOString(), cancelledAt: null };
     db.jobs.set(job.id, job);
-    // Total (diária + taxa) retido em escrow SIMULADO já na criação da vaga.
+    // Vagas do seed já nascem publicadas (pagamento simulado já confirmado):
+    // total (diária + taxa) retido em escrow SIMULADO.
     const payment = { id: newId("pay"), jobId: job.id, contractId: null, companyId: empresa.id, freelancerId: null,
       amountCents: job.dailyCents, dailyCents: job.dailyCents, feeCents, totalCents: job.totalCents,
-      creditAppliedCents: 0, chargedCents: job.totalCents, status: "retido_escrow_simulado", feeStatus: "retida",
+      creditAppliedCents: 0, chargedCents: job.totalCents, simulatedPixCode: null,
+      status: "retido_escrow_simulado", feeStatus: "retida",
       refundedCents: 0, creditGeneratedCents: 0, releasedCents: 0, feeCapturedCents: 0,
-      createdAt: job.createdAt, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
+      createdAt: job.createdAt, paidAt: job.paidAt, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
     db.payments.set(payment.id, payment);
   }
 }

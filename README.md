@@ -7,7 +7,8 @@ quando a empresa confirma a conclusão (ou automaticamente após 48h).
 
 **Taxa da plataforma: 10% sobre a diária, paga só pela empresa** — o freelancer
 recebe a diária integral. Ex.: diária de R$ 100 → taxa de R$ 10 → empresa paga
-R$ 110, retidos em escrow simulado já na criação da vaga.
+R$ 110. Ao criar a vaga, a empresa confirma o **pagamento simulado** (tela de
+Pix fictício) e só então a vaga é publicada, com o total retido em escrow simulado.
 
 > ⚠️ Não é produção: dados em memória (somem ao reiniciar), pagamentos simulados,
 > sem KYC real. Veja `docs/SECURITY.md` para o caminho de produção.
@@ -92,13 +93,39 @@ O que se aprova na demo é o que o sistema real faz:
 Continua fora de produção: escrow simulado, dados do backend em memória, sem
 KYC/2FA/Pix real (veja `docs/SECURITY.md`).
 
+## Pagamento simulado antes de publicar (2026-12-17)
+
+Feedback de teste: a vaga publicava sozinha, sem nenhuma tela de pagamento.
+Agora o fluxo espelha o real (tudo simulado, nenhum Pix de verdade):
+
+1. Empresa cria a vaga → ela nasce **aguardando pagamento**: não aparece para
+   freelancers e não aceita candidaturas.
+2. Tela de **pagamento simulado** mostra diária + taxa de 10% − crédito = total,
+   com QR/código Pix **fictício** (`SIMULADO-…`, nunca um payload Pix válido).
+3. **Confirmar pagamento simulado** → vaga publicada e total retido em escrow
+   simulado. **Cancelar** antes de pagar → nenhuma cobrança e o crédito
+   reservado é restaurado.
+4. Crédito da empresa é reservado na criação, consumido de fato na
+   confirmação e restaurado no cancelamento sem pagamento; se cobrir 100% do
+   total, a confirmação é um toque, sem fingir cobrança (total R$ 0,00).
+5. Vaga aguardando pagamento fica listada em *Minhas vagas* para retomar
+   ("Pagar agora") ou cancelar; não expira sozinha no protótipo (em produção,
+   o QR Pix real teria expiração). Financeiro mostra o pendente separado do
+   retido, e há notificações de pagamento pendente/confirmado/cancelado sem
+   cobrança.
+
+Em produção, esta etapa seria Pix real via PSP licenciado, com a vaga só
+publicando após o webhook assinado de confirmação do pagamento.
+
 ## Taxa de 10%, estornos, crédito e disputa (2026-12-17)
 
 Política implementada em paridade (backend, frontend separado e demo):
 
 | Situação | Diária | Taxa de 10% |
 |---|---|---|
-| Criação da vaga | Retida em escrow simulado | Retida junto; só capturada no aceite |
+| Criação da vaga | Aguardando pagamento simulado (não publicada) | Idem; crédito reservado |
+| Pagamento simulado confirmado | Retida em escrow simulado, vaga publicada | Retida junto; só capturada no aceite |
+| Cancelar antes de pagar | Sem cobrança (nada foi cobrado) | Crédito reservado restaurado |
 | Vaga não preenchida (empresa cancela) | **Estorno de 100%** | **Estorno de 100%** |
 | Cancelamento após aceite, antes do check-in | Estornada 100% à empresa | Vira **crédito** para a próxima vaga |
 | Falta do freelancer (no-show) | Estornada 100% à empresa | Vira crédito; falta fica no histórico |
@@ -109,7 +136,8 @@ Política implementada em paridade (backend, frontend separado e demo):
 - A quebra **diária + taxa = total** aparece antes de publicar a vaga, nos
   contratos e no Financeiro dos dois lados (retido, liberado, taxa capturada,
   estornado e crédito), sempre rotulado como simulação.
-- O crédito da empresa **abate automaticamente** o total da próxima vaga; se
+- O crédito da empresa **abate automaticamente** o total da próxima vaga
+  (reservado na criação, consumido na confirmação do pagamento simulado); se
   essa vaga for cancelada sem preenchimento, o valor cobrado é estornado e o
   crédito usado é restaurado (sem contar duas vezes).
 - A tela **Regras e taxa** (e a página inicial) explica a política em linguagem
@@ -121,6 +149,9 @@ Política implementada em paridade (backend, frontend separado e demo):
 - Testes: 16/16 no backend (novos: taxa/arredondamento, estorno 100%, crédito
   aplicado, falta, checkout/48h com relógio simulado, disputa e RBAC) + smoke
   do mock da demo cobrindo o mesmo fluxo e a migração de dados antigos.
+  Com a etapa de pagamento simulado: **18/18** (novos: vaga aguardando
+  pagamento invisível/sem candidatura, confirmar publica e retém, cancelar sem
+  cobrança com crédito restaurado, crédito cobrindo 100% e RBAC de terceiro).
 
 ## Como rodar o projeto completo
 
@@ -143,9 +174,11 @@ Contas de demonstração (senha `Demo@12345`):
 
 ## Roteiro de teste (5 minutos)
 
-1. Entre como **empresa** → *Publicar vaga* → publique.
+1. Entre como **empresa** → *Publicar vaga* → preencha → *Continuar para o
+   pagamento simulado* → confira diária + taxa − crédito → *Confirmar
+   pagamento simulado* (só agora a vaga é publicada).
 2. Saia, entre como **freelancer** → *Vagas disponíveis* → *Candidatar-se* e envie uma *Mensagem*.
-3. Volte como **empresa** → *Candidaturas* → *Aceitar* (a taxa é capturada; o total já estava retido desde a criação da vaga).
+3. Volte como **empresa** → *Candidaturas* → *Aceitar* (a taxa é capturada; o total já estava retido desde o pagamento simulado).
 4. Em *Contratos e QR* → *Gerar QR de check-in* (válido por 5 minutos, uso único).
 5. Como **freelancer** → *Contratos e check-in* → escaneie com a câmera ou cole o código → serviço inicia.
    Tentar usar o mesmo QR de novo deve falhar (anti-replay).
@@ -153,14 +186,15 @@ Contas de demonstração (senha `Demo@12345`):
    *Confirmar e liberar diária integral* (ou conteste em até 48h; sem resposta,
    libera automático) → veja a quebra diária/taxa em *Financeiro* e avalie em
    *Avaliações* (os dois lados se avaliam uma vez).
-8. Teste os estornos: cancele uma vaga aberta (estorno de 100%) e um contrato
-   antes do check-in (diária estornada + taxa em crédito na próxima vaga).
+8. Teste os estornos: crie uma vaga e cancele na tela de pagamento (sem
+   cobrança), cancele uma vaga aberta (estorno de 100%) e um contrato antes do
+   check-in (diária estornada + taxa em crédito na próxima vaga).
 7. Confira *Perfil* (reputação) e *Notificações* (marque como lidas).
 
 ## Testes automatizados
 
 ```bash
-npm test        # 16 testes: fluxo completo, aceite duplo, avaliações, notificações, financeiro, taxa de 10%, estornos, crédito, falta, 48h e disputa
+npm test        # 18 testes: fluxo completo, pagamento simulado, aceite duplo, avaliações, notificações, financeiro, taxa de 10%, estornos, crédito, falta, 48h e disputa
 npm run build:demo  # regenera a demo em arquivo único a partir de frontend/ (fonte única)
 ```
 
@@ -199,9 +233,10 @@ meu-free/
 | GET | `/api/health` | público | Health check da API |
 | GET | `/api/me` | ambos | Usuário autenticado (documento mascarado) |
 | GET | `/api/jobs?q=` | público | Vagas abertas |
-| POST | `/api/jobs` | empresa | Publicar vaga: retém diária + taxa de 10% (crédito abate o total) |
+| POST | `/api/jobs` | empresa | Cria vaga **aguardando pagamento** (diária + taxa de 10% − crédito reservado; ainda não publicada) |
+| POST | `/api/jobs/:id/pay-simulated` | empresa dona | Confirma o pagamento simulado: publica a vaga e retém o total (2ª vez = 409) |
 | GET | `/api/jobs?mine=1` | empresa | Próprias vagas em qualquer estado |
-| POST | `/api/jobs/:id/cancel` | empresa | Cancela vaga aberta: estorno de 100% (diária + taxa) |
+| POST | `/api/jobs/:id/cancel` | empresa | Cancela aguardando pagamento (sem cobrança, crédito restaurado) ou vaga aberta (estorno de 100%) |
 | POST | `/api/jobs/:id/apply` | freelancer | Candidatar-se |
 | GET | `/api/applications` | ambos | Candidaturas do usuário |
 | POST | `/api/applications/:id/accept` | empresa | Aceita, cria contrato + escrow simulado, recusa as demais candidaturas da vaga (2º aceite = 409) |

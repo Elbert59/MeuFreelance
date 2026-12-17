@@ -74,9 +74,12 @@ const reviewView = (r) => ({
 
 // ---------- Taxa de 10%, crédito, estorno e liberação automática ----------
 // Modelo: taxa = 10% da diária, paga SÓ pela empresa (diária integral do
-// freelancer). Total (diária+taxa) retido em escrow SIMULADO na criação da
-// vaga; taxa só é capturada no aceite/conclusão. Crédito da empresa (de
-// cancelamentos) abate automaticamente o total da próxima vaga.
+// freelancer). A vaga nasce "aguardando_pagamento": a empresa confirma o
+// PAGAMENTO SIMULADO (Pix fictício, nenhum dinheiro real) e só então a vaga é
+// publicada e o total (diária+taxa) entra retido em escrow SIMULADO; a taxa só
+// é capturada no aceite/conclusão. Crédito da empresa (de cancelamentos) é
+// RESERVADO na criação, consumido de fato na confirmação do pagamento e
+// restaurado se a vaga for cancelada antes de pagar (sem cobrança).
 export const FEE_RATE = 0.10;
 export const CONFIRM_WINDOW_MS = 48 * 60 * 60 * 1000;
 const feeFor = (dailyCents) => Math.round(dailyCents * FEE_RATE);
@@ -258,7 +261,23 @@ function buildNotifications(user) {
       detail: `Conte como foi “${jobTitle(c.jobId)}” para fortalecer a reputação na plataforma.`,
     });
   }
+  if (user.role === "empresa") {
+    for (const j of db.jobs.values()) {
+      if (j.companyId === user.id && j.status === "aguardando_pagamento") list.push({
+        id: `n_jobpay_${j.id}`, icon: "🧾", tab: "vagas", title: "Pagamento simulado pendente",
+        detail: `A vaga “${j.title}” ainda não foi publicada: confirme o pagamento simulado em Minhas vagas para ela ficar visível aos freelancers.`,
+      });
+    }
+  }
   for (const p of db.payments.values()) {
+    if (p.companyId === user.id && p.paidAt && p.simulatedPixCode && p.status.startsWith("retido")) list.push({
+      id: `n_paid_${p.id}`, icon: "✅", tab: "vagas", title: "Pagamento simulado confirmado — vaga publicada",
+      detail: `“${jobTitle(p.jobId)}” está aberta para candidaturas e o total está retido em escrow simulado.`,
+    });
+    if (p.companyId === user.id && p.status === "cancelado_sem_cobranca") list.push({
+      id: `n_nopay_${p.id}`, icon: "🚫", tab: "pagamentos", title: "Vaga cancelada sem cobrança (simulado)",
+      detail: `“${jobTitle(p.jobId)}” foi cancelada antes do pagamento simulado: nenhuma cobrança foi feita${p.creditAppliedCents ? " e o crédito reservado foi restaurado" : ""}.`,
+    });
     if ((p.companyId === user.id || p.freelancerId === user.id) && p.status.startsWith("liberado")) list.push({
       id: `n_pay_${p.id}`, icon: "💸", tab: "pagamentos",
       title: p.autoReleased ? "Diária liberada automaticamente (simulado)" : "Pagamento liberado (simulado)",
@@ -359,25 +378,58 @@ export const server = http.createServer(async (req, res) => {
       if (!title || !category || !location || !description) return fail(res, 400, "Preencha título, categoria, local e descrição.", origin);
       if (!Number.isInteger(budgetCents) || budgetCents <= 0) return fail(res, 400, "Informe um valor válido para a diária.", origin);
       // Taxa de 10% sobre a diária, paga só pela empresa; freelancer recebe a
-      // diária integral. Total retido em escrow SIMULADO já na criação; crédito
-      // disponível da empresa abate o total automaticamente.
+      // diária integral. A vaga nasce AGUARDANDO PAGAMENTO (não visível para
+      // freelancers): só após a empresa confirmar o pagamento SIMULADO ela é
+      // publicada e o total entra retido em escrow simulado. O crédito é
+      // reservado agora (sai do saldo disponível), consumido de fato na
+      // confirmação e restaurado se cancelar antes de pagar.
       const dailyCents = budgetCents;
       const feeCents = feeFor(dailyCents);
       const totalCents = dailyCents + feeCents;
       const creditAppliedCents = consumeCredit(user.id, Math.min(creditBalance(user.id), totalCents));
       const chargedCents = totalCents - creditAppliedCents;
+      // Código Pix FICTÍCIO de demonstração — nunca um payload Pix real válido.
+      const simulatedPixCode = `SIMULADO-MEU-FREE-${newNonce().slice(0, 12).toUpperCase()}`;
       const job = { id: newId("job"), companyId: user.id, title, category, location, description, budgetCents,
-        dailyCents, feeCents, totalCents, creditAppliedCents, chargedCents,
-        status: "aberta", createdAt: new Date().toISOString(), cancelledAt: null };
+        dailyCents, feeCents, totalCents, creditAppliedCents, chargedCents, simulatedPixCode,
+        status: "aguardando_pagamento", createdAt: new Date().toISOString(),
+        paidAt: null, publishedAt: null, cancelledAt: null };
       db.jobs.set(job.id, job);
       const payment = { id: newId("pay"), jobId: job.id, contractId: null, companyId: user.id, freelancerId: null,
         amountCents: dailyCents, dailyCents, feeCents, totalCents, creditAppliedCents, chargedCents,
-        status: "retido_escrow_simulado", feeStatus: "retida",
+        simulatedPixCode, status: "aguardando_pagamento_simulado", feeStatus: "aguardando_pagamento",
         refundedCents: 0, creditGeneratedCents: 0, releasedCents: 0, feeCapturedCents: 0,
-        createdAt: job.createdAt, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
+        createdAt: job.createdAt, paidAt: null, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
       db.payments.set(payment.id, payment);
-      audit(user.id, "job.create_escrow_held", job.id);
+      audit(user.id, "job.create_awaiting_simulated_payment", job.id);
       return send(res, 201, { job: { ...jobView(job), payment } }, origin);
+    }
+
+    const payJobMatch = path.match(/^\/api\/jobs\/([^/]+)\/pay-simulated$/);
+    if (payJobMatch && req.method === "POST") {
+      if (!requireRole(user, "empresa")) return fail(res, 403, "Somente a empresa dona da vaga confirma o pagamento simulado.", origin);
+      const job = db.jobs.get(payJobMatch[1]);
+      if (!job || job.companyId !== user.id) return fail(res, 404, "Vaga não encontrada.", origin);
+      if (job.status !== "aguardando_pagamento")
+        return fail(res, 409, job.status === "cancelada"
+          ? "Vaga cancelada: não é possível pagar."
+          : "Pagamento simulado já confirmado para esta vaga.", origin);
+      // Confirmação do pagamento SIMULADO (produção: Pix real via PSP licenciado
+      // com webhook assinado confirmando antes de publicar). Só agora a vaga é
+      // publicada e o total entra retido em escrow simulado; o crédito
+      // reservado é consumido de fato neste momento.
+      const now = new Date().toISOString();
+      job.status = "aberta";
+      job.paidAt = now;
+      job.publishedAt = now;
+      const payment = paymentOfJob(job.id);
+      if (payment) {
+        payment.status = "retido_escrow_simulado";
+        payment.feeStatus = "retida";
+        payment.paidAt = now;
+      }
+      audit(user.id, "job.simulated_payment_confirmed_published", job.id);
+      return send(res, 200, { job: { ...jobView(job), payment } }, origin);
     }
 
     const cancelJobMatch = path.match(/^\/api\/jobs\/([^/]+)\/cancel$/);
@@ -385,16 +437,34 @@ export const server = http.createServer(async (req, res) => {
       if (!requireRole(user, "empresa")) return fail(res, 403, "Somente a empresa cancela a vaga.", origin);
       const job = db.jobs.get(cancelJobMatch[1]);
       if (!job || job.companyId !== user.id) return fail(res, 404, "Vaga não encontrada.", origin);
-      if (job.status !== "aberta") return fail(res, 409, "Só é possível cancelar uma vaga aberta e não preenchida.", origin);
+      if (!["aguardando_pagamento", "aberta"].includes(job.status))
+        return fail(res, 409, "Só é possível cancelar uma vaga aguardando pagamento ou aberta e não preenchida.", origin);
+      const awaitingPayment = job.status === "aguardando_pagamento";
       job.status = "cancelada";
       job.cancelledAt = new Date().toISOString();
       for (const a of db.applications.values()) {
         if (a.jobId === job.id && a.status === "pendente") { a.status = "recusada"; a.closedReason = "vaga_cancelada"; }
       }
-      // Vaga não preenchida: estorno de 100% (diária + taxa), simulado.
       const payment = paymentOfJob(job.id);
-      if (payment) refundFull(payment, user.id, "job.cancel_full_refund");
-      audit(user.id, "job.cancel", job.id);
+      if (awaitingPayment) {
+        // Cancelou antes de pagar: nenhuma cobrança foi feita (sem estorno,
+        // pois nada foi cobrado) e o crédito reservado é restaurado.
+        if (payment) {
+          payment.status = "cancelado_sem_cobranca";
+          payment.feeStatus = "sem_cobranca";
+          payment.refundedCents = 0;
+          payment.creditGeneratedCents = payment.creditAppliedCents;
+          if (payment.creditAppliedCents > 0) {
+            grantCredit(payment.companyId, payment.creditAppliedCents, "credito_restaurado_cancelamento_sem_pagamento");
+            payment.creditGeneratedAt = job.cancelledAt;
+          }
+        }
+        audit(user.id, "job.cancel_before_payment_no_charge", job.id);
+      } else {
+        // Vaga publicada e não preenchida: estorno de 100% (diária + taxa), simulado.
+        if (payment) refundFull(payment, user.id, "job.cancel_full_refund");
+        audit(user.id, "job.cancel", job.id);
+      }
       return send(res, 200, { job: { ...jobView(job), payment } }, origin);
     }
 
@@ -402,7 +472,10 @@ export const server = http.createServer(async (req, res) => {
     if (applyMatch && req.method === "POST") {
       if (!requireRole(user, "freelancer")) return fail(res, 403, "Somente freelancers se candidatam.", origin);
       const job = db.jobs.get(applyMatch[1]);
-      if (!job || job.status !== "aberta") return fail(res, 404, "Vaga não disponível.", origin);
+      if (!job) return fail(res, 404, "Vaga não disponível.", origin);
+      if (job.status === "aguardando_pagamento")
+        return fail(res, 409, "Vaga aguardando o pagamento simulado da empresa: ainda não foi publicada.", origin);
+      if (job.status !== "aberta") return fail(res, 404, "Vaga não disponível.", origin);
       if ([...db.applications.values()].some((a) => a.jobId === job.id && a.freelancerId === user.id))
         return fail(res, 409, "Você já se candidatou a esta vaga.", origin);
       const { message } = await readJson(req);
@@ -615,6 +688,9 @@ export const server = http.createServer(async (req, res) => {
         .filter((p) => p.companyId === user.id || p.freelancerId === user.id)
         .map(paymentView);
       const held = payments.filter((p) => p.status.startsWith("retido"));
+      const pendingPay = payments.filter((p) => p.status === "aguardando_pagamento_simulado");
+      // Pendente de pagamento e cancelado sem cobrança NÃO são movimentação.
+      const moved = payments.filter((p) => !["aguardando_pagamento_simulado", "cancelado_sem_cobranca"].includes(p.status));
       const released = payments.filter((p) => p.status.startsWith("liberado"));
       const refunded = payments.filter((p) => p.status === "estornado_simulado");
       const sumBy = (list, f) => list.reduce((s, p) => s + (f(p) || 0), 0);
@@ -629,7 +705,9 @@ export const server = http.createServer(async (req, res) => {
           refundedCents: sumBy(refunded, (p) => p.refundedCents), refundedCount: refunded.length,
           creditGeneratedCents: sumBy(payments, (p) => p.creditGeneratedCents),
           creditBalanceCents: user.role === "empresa" ? creditBalance(user.id) : 0,
-          movedCents: sumBy(payments, (p) => p.totalCents ?? p.amountCents), count: payments.length,
+          pendingPaymentCents: sumBy(pendingPay, (p) => p.chargedCents), pendingPaymentCount: pendingPay.length,
+          creditReservedCents: sumBy(pendingPay, (p) => p.creditAppliedCents),
+          movedCents: sumBy(moved, (p) => p.totalCents ?? p.amountCents), count: moved.length,
         },
         credits: user.role === "empresa" ? db.credits.filter((c) => c.companyId === user.id) : [],
         payments,
@@ -719,6 +797,8 @@ export const server = http.createServer(async (req, res) => {
         activeContracts: [...db.contracts.values()].filter((c) => mine(c) && ACTIVE_CONTRACT.includes(c.status)).length,
         paymentsHeldCents: [...db.payments.values()].filter((p) => mine(p) && p.status.startsWith("retido")).reduce((s, p) => s + (p.totalCents ?? p.amountCents), 0),
         creditBalanceCents: user.role === "empresa" ? creditBalance(user.id) : 0,
+        pendingPayments: user.role === "empresa"
+          ? [...db.jobs.values()].filter((j) => j.companyId === user.id && j.status === "aguardando_pagamento").length : 0,
         messages: db.messages.filter((m) => m.toId === user.id && !m.readAt).length,
       }, origin);
     }
