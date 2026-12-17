@@ -131,6 +131,29 @@ button:disabled{opacity:.55;cursor:not-allowed;transform:none}
 .dashhead h1{font-size:clamp(24px,3vw,32px);margin:0}
 .bottomnav{display:none}
 
+/* Busca e filtros de vagas: barra curta, grade alinhada, chips removíveis */
+.searchbar{display:flex;gap:10px;margin-bottom:12px}
+.searchbar input{flex:1;min-width:0}
+#filtersToggle{display:none;flex:0 0 auto}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px 12px;
+  align-items:end;background:#fff;border:1px solid var(--border);border-radius:var(--radius);
+  padding:14px;box-shadow:var(--shadow);margin-bottom:12px}
+.filters label{margin-top:0}
+.filters>button{width:100%}
+.active-filters{margin:0}
+.active-filters:empty{display:none}
+.chip{border:1.5px solid var(--border);background:#e8efff;color:var(--brand-dark);border-radius:999px;
+  padding:7px 12px;min-height:36px;font-size:13px;box-shadow:none;max-width:100%;
+  overflow:hidden;text-overflow:ellipsis}
+.count{margin:0 0 12px;font-weight:650}
+@media(max-width:760px){
+  #filtersToggle{display:block}
+  .filters{display:none;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .filters.open{display:grid}
+  .filters>button{grid-column:1/-1}
+}
+@media(max-width:420px){.filters{grid-template-columns:1fr}}
+
 /* Listas, mensagens, notificações, extrato */
 .kv{display:grid;grid-template-columns:minmax(110px,auto) minmax(0,1fr);gap:9px 18px;margin:12px 0}
 .kv dt{color:var(--muted);font-size:13.5px;font-weight:650}
@@ -246,18 +269,26 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
   function seed() {
     const empresa = { id: "usr_empresa_demo", role: "empresa", name: "Empresa Demo Ltda", email: "empresa@demo.com", password: "Demo@12345", document: "11222333000181", documentType: "CNPJ" };
     const freelancer = { id: "usr_freelancer_demo", role: "freelancer", name: "Freelancer Demo", email: "freelancer@demo.com", password: "Demo@12345", document: "52998224725", documentType: "CPF" };
+    // Variedade para busca/filtros testáveis (espelha o seed do backend).
     const seedJobs = [
-      { title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada." },
-      { title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, description: "Landing page responsiva com identidade visual existente." },
-      { title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, description: "Inspeção de quadro elétrico e relatório fotográfico." },
-    ].map((j) => {
+      { title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, daysAgo: 0, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada." },
+      { title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, daysAgo: 1, description: "Landing page responsiva com identidade visual existente." },
+      { title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, daysAgo: 2, description: "Inspeção de quadro elétrico e relatório fotográfico." },
+      { title: "Limpeza pós-obra de escritório", category: "Limpeza", location: "São Paulo/SP — presencial", budgetCents: 35000, daysAgo: 3, description: "Limpeza completa de escritório de 200 m² após reforma." },
+      { title: "Fotografia de evento corporativo", category: "Eventos", location: "Curitiba/PR — presencial", budgetCents: 95000, daysAgo: 4, description: "Cobertura fotográfica de evento com entrega editada em 48h." },
+      { title: "Suporte técnico remoto nível 1", category: "Tecnologia", location: "Remoto", budgetCents: 45000, daysAgo: 5, description: "Atendimento a chamados e triagem de incidentes durante o dia." },
+      { title: "Entregas urbanas com moto própria", category: "Logística", location: "Belo Horizonte/MG — presencial", budgetCents: 28000, daysAgo: 6, description: "Rota de entregas no centro, combustível por conta da empresa." },
+      { title: "Pintura de fachada comercial", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 150000, daysAgo: 7, description: "Pintura externa com andaime e material fornecidos." },
+    ].map(({ daysAgo, ...j }) => {
+      const at = new Date(Date.now() - daysAgo * 86400000).toISOString();
       const feeCents = Math.round(j.budgetCents * 0.10);
       return { id: uid("job"), companyId: empresa.id, ...j, dailyCents: j.budgetCents, feeCents,
         totalCents: j.budgetCents + feeCents, creditAppliedCents: 0, chargedCents: j.budgetCents + feeCents,
-        simulatedPixCode: null, status: "aberta", createdAt: new Date().toISOString(),
-        paidAt: new Date().toISOString(), publishedAt: new Date().toISOString(), cancelledAt: null };
+        simulatedPixCode: null, status: "aberta", createdAt: at,
+        paidAt: at, publishedAt: at, cancelledAt: null };
     });
     return {
+      seedVersion: 2,
       users: [empresa, freelancer],
       jobs: seedJobs,
       applications: [], contracts: [],
@@ -310,6 +341,21 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
   if (!db.users.length) { const fresh = seed(); db.users = fresh.users; if (!db.jobs.length) db.jobs = fresh.jobs; }
   if (!db.nonces || typeof db.nonces !== "object" || Array.isArray(db.nonces)) db.nonces = {};
   if (!db.readNotifications || typeof db.readNotifications !== "object" || Array.isArray(db.readNotifications)) db.readNotifications = {};
+  // Migração seed v2 (busca/filtros): bancos antigos ganham as vagas demo novas
+  // que faltam (por título), uma única vez, sem apagar nem duplicar nada.
+  if ((db.seedVersion || 1) < 2) {
+    const fresh = seed();
+    const titles = new Set(db.jobs.map((j) => j && j.title));
+    if (db.users.some((u) => u.id === "usr_empresa_demo")) {
+      for (const job of fresh.jobs) {
+        if (titles.has(job.title)) continue;
+        db.jobs.push(job);
+        const pay = fresh.payments.find((p) => p.jobId === job.id);
+        if (pay) db.payments.push(pay);
+      }
+    }
+    db.seedVersion = 2;
+  }
   // Mensagens antigas (sem flag de leitura) contam como lidas, para não gerar aviso eterno.
   db.messages.forEach((m) => { if (m && m.readAt === undefined) m.readAt = m.createdAt || new Date().toISOString(); });
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
@@ -327,6 +373,48 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
   // Taxa de 10% paga só pela empresa; crédito, estorno e liberação em 48h
   // espelham o backend (paridade). Tudo simulado, sem dinheiro real.
   const feeFor = (dailyCents) => Math.round(dailyCents * 0.10);
+  // Busca/filtros de vagas — mesma semântica do backend: normalização sem
+  // acentos/caixa, parâmetro inválido = 400, só vagas abertas no público.
+  const normalizeText = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().trim().replace(/\s+/g, " ");
+  function parseJobFilters(params) {
+    const sort = params.get("sort") || "recent";
+    if (!["recent", "daily_desc", "daily_asc"].includes(sort))
+      return { error: "Ordenação inválida. Use recent, daily_desc ou daily_asc." };
+    const cents = (name) => {
+      const raw = params.get(name);
+      if (raw === null || raw === "") return null;
+      return /^\d+$/.test(raw) ? Number(raw) : undefined;
+    };
+    const minDailyCents = cents("minDailyCents"), maxDailyCents = cents("maxDailyCents");
+    if (minDailyCents === undefined || maxDailyCents === undefined)
+      return { error: "Faixa de diária inválida: use centavos inteiros, sem sinal." };
+    if (minDailyCents !== null && maxDailyCents !== null && minDailyCents > maxDailyCents)
+      return { error: "Diária mínima maior que a máxima." };
+    return { q: normalizeText(params.get("q")), category: normalizeText(params.get("category")),
+      location: normalizeText(params.get("location")), minDailyCents, maxDailyCents, sort };
+  }
+  function filterJobs(jobs, f) {
+    const daily = (j) => j.dailyCents ?? j.budgetCents;
+    const when = (j) => Date.parse(j.publishedAt || j.createdAt || 0) || 0;
+    const terms = f.q ? f.q.split(" ") : [];
+    const found = jobs.filter((j) => {
+      const haystack = normalizeText(`${j.title} ${j.description} ${j.category} ${j.location} ${userById(j.companyId)?.name || ""}`);
+      return terms.every((t) => haystack.includes(t))
+        && (!f.category || normalizeText(j.category) === f.category)
+        && (!f.location || normalizeText(j.location).includes(f.location))
+        && (f.minDailyCents === null || daily(j) >= f.minDailyCents)
+        && (f.maxDailyCents === null || daily(j) <= f.maxDailyCents);
+    });
+    if (f.sort === "daily_desc") found.sort((a, b) => daily(b) - daily(a) || when(b) - when(a));
+    else if (f.sort === "daily_asc") found.sort((a, b) => daily(a) - daily(b) || when(b) - when(a));
+    else found.sort((a, b) => when(b) - when(a));
+    return found;
+  }
+  const jobFacets = (jobs) => ({
+    categories: [...new Set(jobs.map((j) => j.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")),
+    locations: [...new Set(jobs.map((j) => j.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")),
+  });
   const paymentOfJob = (jobId) => db.payments.find((x) => x.jobId === jobId) || null;
   const paymentOfContract = (id) => db.payments.find((x) => x.contractId === id) || null;
   const creditBalance = (companyId) => db.credits.filter((c) => c.companyId === companyId)
@@ -485,16 +573,19 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
       return reply(200, { token: user.id, user: pub(user) });
     }
     if (path === "jobs" && method === "GET") {
-      const q = (query.get("q") || "").toLowerCase();
       if (query.get("mine") === "1") {
         if (!me) return err(401, "Faça login para continuar.");
         if (me.role !== "empresa") return err(403, "Somente empresas listam as próprias vagas.");
         processAutoRelease();
-        return reply(200, { jobs: db.jobs.filter((j) => j.companyId === me.id)
-          .map((j) => ({ ...jobView(j), payment: paymentOfJob(j.id) })) });
+        const mine = db.jobs.filter((j) => j.companyId === me.id)
+          .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+        return reply(200, { jobs: mine.map((j) => ({ ...jobView(j), payment: paymentOfJob(j.id) })), total: mine.length });
       }
-      return reply(200, { jobs: db.jobs.filter((j) => j.status === "aberta")
-        .filter((j) => !q || `${j.title} ${j.category} ${j.location}`.toLowerCase().includes(q)).map(jobView) });
+      const filters = parseJobFilters(query);
+      if (filters.error) return err(400, filters.error);
+      const open = db.jobs.filter((j) => j.status === "aberta");
+      const jobs = filterJobs(open, filters).map(jobView);
+      return reply(200, { jobs, total: jobs.length, filters: jobFacets(open) });
     }
     if (!me) return err(401, "Faça login para continuar.");
     processAutoRelease();
@@ -1112,24 +1203,134 @@ async function panelInicio(panel, role) {
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });
 }
 
+// Estado da busca/filtros de vagas (freelancer). Debounce + sequência evitam
+// corrida de respostas: só a última consulta atualiza a grade.
+const jobFilters = { q: "", category: "", location: "", min: "", max: "", sort: "recent", open: false };
+let jobFacets = { categories: [], locations: [] };
+let jobSearchSeq = 0, jobSearchTimer = null;
+const jobFiltersActive = () => Boolean(jobFilters.q || jobFilters.category || jobFilters.location
+  || jobFilters.min || jobFilters.max || jobFilters.sort !== "recent");
+
 async function panelVagas(panel, role) {
-  const { jobs } = await api(role === "empresa" ? "/api/jobs?mine=1" : "/api/jobs");
-  const visible = jobs;
-  panel.innerHTML = `
-    ${role === "freelancer" ? `<div class="row" style="margin-bottom:14px"><input id="search" type="search" aria-label="Buscar vagas" placeholder="Buscar por título, categoria ou cidade…" style="flex:1" /></div>` : ""}
-    <div class="grid" id="jobGrid">${visible.map((j) => jobCard(j, role)).join("") || emptyState("💼", "Nenhuma vaga por aqui ainda", role === "empresa" ? "Publique a primeira vaga na aba Publicar vaga." : "Volte em breve: novas vagas aparecem aqui.")}</div>`;
-  bindJobButtons(panel);
-  document.getElementById("search")?.addEventListener("input", async (e) => {
-    const { jobs: found } = await api(`/api/jobs?q=${encodeURIComponent(e.target.value)}`);
-    document.getElementById("jobGrid").innerHTML = found.map((j) => jobCard(j, role)).join("") || emptyState("🔎", "Nada encontrado", "Tente outro termo de busca.");
+  if (role === "empresa") {
+    const { jobs } = await api("/api/jobs?mine=1");
+    panel.innerHTML = `<p class="muted count">${jobs.length} ${jobs.length === 1 ? "vaga" : "vagas"}</p>
+      <div class="grid" id="jobGrid">${jobs.map((j) => jobCard(j, role)).join("")
+        || emptyState("💼", "Nenhuma vaga ainda", "Publique a primeira na aba Publicar.")}</div>`;
     bindJobButtons(panel);
-  });
+    return;
+  }
+  const f = jobFilters;
+  panel.innerHTML = `
+    <div class="searchbar">
+      <input id="search" type="search" aria-label="Buscar vagas" placeholder="Buscar vaga, categoria ou cidade…"
+        value="${esc(f.q)}" autocomplete="off" />
+      <button class="secondary" id="filtersToggle" aria-expanded="${f.open}" aria-controls="filtersPanel">Filtros</button>
+    </div>
+    <div class="filters ${f.open ? "open" : ""}" id="filtersPanel">
+      <div><label for="fCategory">Categoria</label>
+        <select id="fCategory"><option value="">Todas</option></select></div>
+      <div><label for="fLocation">Local</label>
+        <select id="fLocation"><option value="">Todos</option></select></div>
+      <div><label for="fMin">Diária mín. (R$)</label>
+        <input id="fMin" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${esc(f.min)}" /></div>
+      <div><label for="fMax">Diária máx. (R$)</label>
+        <input id="fMax" type="number" min="0" step="1" inputmode="numeric" placeholder="Sem teto" value="${esc(f.max)}" /></div>
+      <div><label for="fSort">Ordenar</label>
+        <select id="fSort">
+          <option value="recent" ${f.sort === "recent" ? "selected" : ""}>Mais recentes</option>
+          <option value="daily_desc" ${f.sort === "daily_desc" ? "selected" : ""}>Maior diária</option>
+          <option value="daily_asc" ${f.sort === "daily_asc" ? "selected" : ""}>Menor diária</option>
+        </select></div>
+      <button class="secondary" id="clearFilters">Limpar filtros</button>
+    </div>
+    <div class="chips active-filters" id="activeFilters"></div>
+    <p class="muted count" id="jobCount" aria-live="polite">Carregando…</p>
+    <div class="grid" id="jobGrid"></div>`;
+
+  const fillOptions = (id, values, current, allLabel) => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    sel.innerHTML = `<option value="">${allLabel}</option>`
+      + values.map((v) => `<option value="${esc(v)}" ${v === current ? "selected" : ""}>${esc(v)}</option>`).join("");
+  };
+  const renderChips = () => {
+    const chips = [];
+    if (f.q) chips.push(["q", `“${f.q}”`]);
+    if (f.category) chips.push(["category", f.category]);
+    if (f.location) chips.push(["location", f.location]);
+    if (f.min) chips.push(["min", `a partir de R$ ${f.min}`]);
+    if (f.max) chips.push(["max", `até R$ ${f.max}`]);
+    if (f.sort !== "recent") chips.push(["sort", f.sort === "daily_desc" ? "Maior diária" : "Menor diária"]);
+    document.getElementById("activeFilters").innerHTML = chips
+      .map(([key, label]) => `<button class="chip" data-clear="${key}" aria-label="Remover filtro ${esc(label)}">${esc(label)} ✕</button>`).join("");
+    panel.querySelectorAll("[data-clear]").forEach((b) => b.onclick = () => {
+      const key = b.dataset.clear;
+      if (key === "sort") f.sort = "recent"; else f[key] = "";
+      syncInputs(); loadJobs();
+    });
+  };
+  const syncInputs = () => {
+    document.getElementById("search").value = f.q;
+    fillOptions("fCategory", jobFacets.categories, f.category, "Todas");
+    fillOptions("fLocation", jobFacets.locations, f.location, "Todos");
+    document.getElementById("fMin").value = f.min;
+    document.getElementById("fMax").value = f.max;
+    document.getElementById("fSort").value = f.sort;
+  };
+  const clearAll = () => {
+    Object.assign(f, { q: "", category: "", location: "", min: "", max: "", sort: "recent" });
+    syncInputs(); loadJobs();
+  };
+  async function loadJobs() {
+    const seq = ++jobSearchSeq;
+    const params = new URLSearchParams();
+    if (f.q) params.set("q", f.q);
+    if (f.category) params.set("category", f.category);
+    if (f.location) params.set("location", f.location);
+    const min = Number(f.min), max = Number(f.max);
+    if (f.min && min >= 0) params.set("minDailyCents", String(Math.round(min * 100)));
+    if (f.max && max >= 0) params.set("maxDailyCents", String(Math.round(max * 100)));
+    if (f.sort !== "recent") params.set("sort", f.sort);
+    try {
+      const data = await api(`/api/jobs?${params}`);
+      if (seq !== jobSearchSeq || !document.getElementById("jobGrid")) return; // resposta antiga
+      if (data.filters) { jobFacets = data.filters; syncInputs(); }
+      renderChips();
+      document.getElementById("jobCount").textContent =
+        `${data.total} ${data.total === 1 ? "vaga" : "vagas"}`;
+      document.getElementById("jobGrid").innerHTML = data.jobs.map((j) => jobCard(j, role)).join("")
+        || `<div class="card empty"><span class="eic" aria-hidden="true">🔎</span><h3>Nenhuma vaga encontrada</h3>
+            <p>Ajuste a busca ou limpe os filtros.</p>
+            ${jobFiltersActive() ? `<button class="secondary" id="emptyClear">Limpar filtros</button>` : ""}</div>`;
+      document.getElementById("emptyClear")?.addEventListener("click", clearAll);
+      bindJobButtons(panel);
+    } catch (e) {
+      if (seq !== jobSearchSeq) return;
+      document.getElementById("jobCount").textContent = e.message;
+    }
+  }
+  const debounced = () => { clearTimeout(jobSearchTimer); jobSearchTimer = setTimeout(loadJobs, 300); };
+  document.getElementById("search").addEventListener("input", (e) => { f.q = e.target.value.trim(); debounced(); });
+  document.getElementById("fCategory").addEventListener("change", (e) => { f.category = e.target.value; loadJobs(); });
+  document.getElementById("fLocation").addEventListener("change", (e) => { f.location = e.target.value; loadJobs(); });
+  document.getElementById("fSort").addEventListener("change", (e) => { f.sort = e.target.value; loadJobs(); });
+  document.getElementById("fMin").addEventListener("input", (e) => { f.min = e.target.value; debounced(); });
+  document.getElementById("fMax").addEventListener("input", (e) => { f.max = e.target.value; debounced(); });
+  document.getElementById("clearFilters").onclick = clearAll;
+  document.getElementById("filtersToggle").onclick = (e) => {
+    f.open = !f.open;
+    document.getElementById("filtersPanel").classList.toggle("open", f.open);
+    e.currentTarget.setAttribute("aria-expanded", String(f.open));
+  };
+  syncInputs();
+  await loadJobs();
 }
 const jobCard = (j, role) => `<article class="card hover">
   <span class="badge">${esc(j.category)}</span> <span class="badge ok">${esc(statusLabel(j.status))}</span>
-  <h3 style="margin-top:10px">${esc(j.title)}</h3>
-  <p class="muted">${esc(j.companyName)} · ${esc(j.location)}</p>
-  <p>${esc(j.description)}</p>
+  <h3 class="clamp2" style="margin-top:10px" title="${esc(j.title)}">${esc(j.title)}</h3>
+  <p class="muted clamp1" title="${esc(j.companyName)} · ${esc(j.location)}">${esc(j.companyName)} · ${esc(j.location)}</p>
+  <p class="clamp2">${esc(j.description)}</p>
   <p class="muted small">${breakdown(j.dailyCents ?? j.budgetCents, j.feeCents, j.totalCents)}${j.creditAppliedCents ? `<br/>Crédito aplicado: <strong>${money(j.creditAppliedCents)}</strong> · cobrado (simulado): <strong>${money(j.chargedCents)}</strong>` : ""}</p>
   <div class="row spread"><span class="price">${money(j.dailyCents ?? j.budgetCents)} <span class="muted small">diária integral</span></span>
   ${role === "freelancer" ? `<span class="row"><button data-apply="${j.id}">Candidatar-se</button>

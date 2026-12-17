@@ -182,6 +182,27 @@ Política implementada em paridade (backend, frontend separado e demo):
   empresa com estorno/crédito e RBAC) + smoke do mock com migração de banco
   antigo sem `withdrawals`.
 
+## Busca e filtros de vagas (2026-12-17)
+
+- Na aba **Vagas** do freelancer: **busca por texto** (título, descrição,
+  categoria, local e empresa; sem acento/caixa — "sao paulo" encontra
+  "São Paulo"), **filtros** por categoria, local e faixa de diária
+  (mín./máx. em R$) e **ordenação** (mais recentes, maior ou menor diária).
+  Filtros recolhíveis no celular, visíveis no desktop, com chips removíveis,
+  "Limpar filtros", contador de resultados e estado vazio com ação de limpar.
+- API: `GET /api/jobs?q=&category=&location=&minDailyCents=&maxDailyCents=&sort=recent|daily_desc|daily_asc`
+  retorna `{ jobs, total, filters: { categories, locations } }` (facetas
+  derivadas das vagas abertas). Só vagas **abertas** aparecem — aguardando
+  pagamento continua invisível. Parâmetro inválido (ordenação desconhecida,
+  faixa não inteira/negativa ou mín. > máx.) retorna **400**, nunca é
+  ignorado em silêncio. O mock da demo espelha a mesma semântica.
+- Seed demo com 8 vagas variadas (categorias/cidades/diárias e datas
+  escalonadas) para os filtros serem testáveis; bancos antigos da demo
+  ganham as vagas novas por migração, sem apagar dados.
+- Testes: **21/21** (novo: busca com/sem acento, categoria, local, faixa,
+  ordenações, combinação, vazio, inválidos e vaga invisível) + smoke do
+  mock com migração e os mesmos filtros.
+
 ## Como rodar o projeto completo
 
 Pré-requisito: Node.js 20+.
@@ -223,7 +244,7 @@ Contas de demonstração (senha `Demo@12345`):
 ## Testes automatizados
 
 ```bash
-npm test        # 20 testes: fluxo completo, pagamento simulado, aceite duplo, avaliações, notificações, carteira/saque, taxa de 10%, estornos, crédito, falta, 48h e disputa
+npm test        # 21 testes: fluxo completo, pagamento simulado, aceite duplo, avaliações, notificações, carteira/saque, taxa de 10%, estornos, crédito, falta, 48h, disputa e busca/filtros de vagas
 npm run build:demo  # regenera a demo em arquivo único a partir de frontend/ (fonte única)
 ```
 
@@ -261,7 +282,7 @@ meu-free/
 | POST | `/api/auth/login` | público | Login, retorna token |
 | GET | `/api/health` | público | Health check da API |
 | GET | `/api/me` | ambos | Usuário autenticado (documento mascarado) |
-| GET | `/api/jobs?q=` | público | Vagas abertas |
+| GET | `/api/jobs?q=&category=&location=&minDailyCents=&maxDailyCents=&sort=` | público | Vagas abertas com busca/filtros/ordenação (`recent` padrão, `daily_desc`, `daily_asc`); retorna `total` e facetas; parâmetro inválido = 400 |
 | POST | `/api/jobs` | empresa | Cria vaga **aguardando pagamento** (diária + taxa de 10% − crédito reservado; ainda não publicada) |
 | POST | `/api/jobs/:id/pay-simulated` | empresa dona | Confirma o pagamento simulado: publica a vaga e retém o total (2ª vez = 409) |
 | GET | `/api/jobs?mine=1` | empresa | Próprias vagas em qualquer estado |

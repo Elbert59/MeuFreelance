@@ -24,18 +24,26 @@
   function seed() {
     const empresa = { id: "usr_empresa_demo", role: "empresa", name: "Empresa Demo Ltda", email: "empresa@demo.com", password: "Demo@12345", document: "11222333000181", documentType: "CNPJ" };
     const freelancer = { id: "usr_freelancer_demo", role: "freelancer", name: "Freelancer Demo", email: "freelancer@demo.com", password: "Demo@12345", document: "52998224725", documentType: "CPF" };
+    // Variedade para busca/filtros testáveis (espelha o seed do backend).
     const seedJobs = [
-      { title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada." },
-      { title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, description: "Landing page responsiva com identidade visual existente." },
-      { title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, description: "Inspeção de quadro elétrico e relatório fotográfico." },
-    ].map((j) => {
+      { title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, daysAgo: 0, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada." },
+      { title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, daysAgo: 1, description: "Landing page responsiva com identidade visual existente." },
+      { title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, daysAgo: 2, description: "Inspeção de quadro elétrico e relatório fotográfico." },
+      { title: "Limpeza pós-obra de escritório", category: "Limpeza", location: "São Paulo/SP — presencial", budgetCents: 35000, daysAgo: 3, description: "Limpeza completa de escritório de 200 m² após reforma." },
+      { title: "Fotografia de evento corporativo", category: "Eventos", location: "Curitiba/PR — presencial", budgetCents: 95000, daysAgo: 4, description: "Cobertura fotográfica de evento com entrega editada em 48h." },
+      { title: "Suporte técnico remoto nível 1", category: "Tecnologia", location: "Remoto", budgetCents: 45000, daysAgo: 5, description: "Atendimento a chamados e triagem de incidentes durante o dia." },
+      { title: "Entregas urbanas com moto própria", category: "Logística", location: "Belo Horizonte/MG — presencial", budgetCents: 28000, daysAgo: 6, description: "Rota de entregas no centro, combustível por conta da empresa." },
+      { title: "Pintura de fachada comercial", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 150000, daysAgo: 7, description: "Pintura externa com andaime e material fornecidos." },
+    ].map(({ daysAgo, ...j }) => {
+      const at = new Date(Date.now() - daysAgo * 86400000).toISOString();
       const feeCents = Math.round(j.budgetCents * 0.10);
       return { id: uid("job"), companyId: empresa.id, ...j, dailyCents: j.budgetCents, feeCents,
         totalCents: j.budgetCents + feeCents, creditAppliedCents: 0, chargedCents: j.budgetCents + feeCents,
-        simulatedPixCode: null, status: "aberta", createdAt: new Date().toISOString(),
-        paidAt: new Date().toISOString(), publishedAt: new Date().toISOString(), cancelledAt: null };
+        simulatedPixCode: null, status: "aberta", createdAt: at,
+        paidAt: at, publishedAt: at, cancelledAt: null };
     });
     return {
+      seedVersion: 2,
       users: [empresa, freelancer],
       jobs: seedJobs,
       applications: [], contracts: [],
@@ -88,6 +96,21 @@
   if (!db.users.length) { const fresh = seed(); db.users = fresh.users; if (!db.jobs.length) db.jobs = fresh.jobs; }
   if (!db.nonces || typeof db.nonces !== "object" || Array.isArray(db.nonces)) db.nonces = {};
   if (!db.readNotifications || typeof db.readNotifications !== "object" || Array.isArray(db.readNotifications)) db.readNotifications = {};
+  // Migração seed v2 (busca/filtros): bancos antigos ganham as vagas demo novas
+  // que faltam (por título), uma única vez, sem apagar nem duplicar nada.
+  if ((db.seedVersion || 1) < 2) {
+    const fresh = seed();
+    const titles = new Set(db.jobs.map((j) => j && j.title));
+    if (db.users.some((u) => u.id === "usr_empresa_demo")) {
+      for (const job of fresh.jobs) {
+        if (titles.has(job.title)) continue;
+        db.jobs.push(job);
+        const pay = fresh.payments.find((p) => p.jobId === job.id);
+        if (pay) db.payments.push(pay);
+      }
+    }
+    db.seedVersion = 2;
+  }
   // Mensagens antigas (sem flag de leitura) contam como lidas, para não gerar aviso eterno.
   db.messages.forEach((m) => { if (m && m.readAt === undefined) m.readAt = m.createdAt || new Date().toISOString(); });
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
@@ -105,6 +128,48 @@
   // Taxa de 10% paga só pela empresa; crédito, estorno e liberação em 48h
   // espelham o backend (paridade). Tudo simulado, sem dinheiro real.
   const feeFor = (dailyCents) => Math.round(dailyCents * 0.10);
+  // Busca/filtros de vagas — mesma semântica do backend: normalização sem
+  // acentos/caixa, parâmetro inválido = 400, só vagas abertas no público.
+  const normalizeText = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().trim().replace(/\s+/g, " ");
+  function parseJobFilters(params) {
+    const sort = params.get("sort") || "recent";
+    if (!["recent", "daily_desc", "daily_asc"].includes(sort))
+      return { error: "Ordenação inválida. Use recent, daily_desc ou daily_asc." };
+    const cents = (name) => {
+      const raw = params.get(name);
+      if (raw === null || raw === "") return null;
+      return /^\d+$/.test(raw) ? Number(raw) : undefined;
+    };
+    const minDailyCents = cents("minDailyCents"), maxDailyCents = cents("maxDailyCents");
+    if (minDailyCents === undefined || maxDailyCents === undefined)
+      return { error: "Faixa de diária inválida: use centavos inteiros, sem sinal." };
+    if (minDailyCents !== null && maxDailyCents !== null && minDailyCents > maxDailyCents)
+      return { error: "Diária mínima maior que a máxima." };
+    return { q: normalizeText(params.get("q")), category: normalizeText(params.get("category")),
+      location: normalizeText(params.get("location")), minDailyCents, maxDailyCents, sort };
+  }
+  function filterJobs(jobs, f) {
+    const daily = (j) => j.dailyCents ?? j.budgetCents;
+    const when = (j) => Date.parse(j.publishedAt || j.createdAt || 0) || 0;
+    const terms = f.q ? f.q.split(" ") : [];
+    const found = jobs.filter((j) => {
+      const haystack = normalizeText(`${j.title} ${j.description} ${j.category} ${j.location} ${userById(j.companyId)?.name || ""}`);
+      return terms.every((t) => haystack.includes(t))
+        && (!f.category || normalizeText(j.category) === f.category)
+        && (!f.location || normalizeText(j.location).includes(f.location))
+        && (f.minDailyCents === null || daily(j) >= f.minDailyCents)
+        && (f.maxDailyCents === null || daily(j) <= f.maxDailyCents);
+    });
+    if (f.sort === "daily_desc") found.sort((a, b) => daily(b) - daily(a) || when(b) - when(a));
+    else if (f.sort === "daily_asc") found.sort((a, b) => daily(a) - daily(b) || when(b) - when(a));
+    else found.sort((a, b) => when(b) - when(a));
+    return found;
+  }
+  const jobFacets = (jobs) => ({
+    categories: [...new Set(jobs.map((j) => j.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")),
+    locations: [...new Set(jobs.map((j) => j.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")),
+  });
   const paymentOfJob = (jobId) => db.payments.find((x) => x.jobId === jobId) || null;
   const paymentOfContract = (id) => db.payments.find((x) => x.contractId === id) || null;
   const creditBalance = (companyId) => db.credits.filter((c) => c.companyId === companyId)
@@ -263,16 +328,19 @@
       return reply(200, { token: user.id, user: pub(user) });
     }
     if (path === "jobs" && method === "GET") {
-      const q = (query.get("q") || "").toLowerCase();
       if (query.get("mine") === "1") {
         if (!me) return err(401, "Faça login para continuar.");
         if (me.role !== "empresa") return err(403, "Somente empresas listam as próprias vagas.");
         processAutoRelease();
-        return reply(200, { jobs: db.jobs.filter((j) => j.companyId === me.id)
-          .map((j) => ({ ...jobView(j), payment: paymentOfJob(j.id) })) });
+        const mine = db.jobs.filter((j) => j.companyId === me.id)
+          .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+        return reply(200, { jobs: mine.map((j) => ({ ...jobView(j), payment: paymentOfJob(j.id) })), total: mine.length });
       }
-      return reply(200, { jobs: db.jobs.filter((j) => j.status === "aberta")
-        .filter((j) => !q || `${j.title} ${j.category} ${j.location}`.toLowerCase().includes(q)).map(jobView) });
+      const filters = parseJobFilters(query);
+      if (filters.error) return err(400, filters.error);
+      const open = db.jobs.filter((j) => j.status === "aberta");
+      const jobs = filterJobs(open, filters).map(jobView);
+      return reply(200, { jobs, total: jobs.length, filters: jobFacets(open) });
     }
     if (!me) return err(401, "Faça login para continuar.");
     processAutoRelease();

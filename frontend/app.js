@@ -213,24 +213,134 @@ async function panelInicio(panel, role) {
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });
 }
 
+// Estado da busca/filtros de vagas (freelancer). Debounce + sequência evitam
+// corrida de respostas: só a última consulta atualiza a grade.
+const jobFilters = { q: "", category: "", location: "", min: "", max: "", sort: "recent", open: false };
+let jobFacets = { categories: [], locations: [] };
+let jobSearchSeq = 0, jobSearchTimer = null;
+const jobFiltersActive = () => Boolean(jobFilters.q || jobFilters.category || jobFilters.location
+  || jobFilters.min || jobFilters.max || jobFilters.sort !== "recent");
+
 async function panelVagas(panel, role) {
-  const { jobs } = await api(role === "empresa" ? "/api/jobs?mine=1" : "/api/jobs");
-  const visible = jobs;
-  panel.innerHTML = `
-    ${role === "freelancer" ? `<div class="row" style="margin-bottom:14px"><input id="search" type="search" aria-label="Buscar vagas" placeholder="Buscar por título, categoria ou cidade…" style="flex:1" /></div>` : ""}
-    <div class="grid" id="jobGrid">${visible.map((j) => jobCard(j, role)).join("") || emptyState("💼", "Nenhuma vaga por aqui ainda", role === "empresa" ? "Publique a primeira vaga na aba Publicar vaga." : "Volte em breve: novas vagas aparecem aqui.")}</div>`;
-  bindJobButtons(panel);
-  document.getElementById("search")?.addEventListener("input", async (e) => {
-    const { jobs: found } = await api(`/api/jobs?q=${encodeURIComponent(e.target.value)}`);
-    document.getElementById("jobGrid").innerHTML = found.map((j) => jobCard(j, role)).join("") || emptyState("🔎", "Nada encontrado", "Tente outro termo de busca.");
+  if (role === "empresa") {
+    const { jobs } = await api("/api/jobs?mine=1");
+    panel.innerHTML = `<p class="muted count">${jobs.length} ${jobs.length === 1 ? "vaga" : "vagas"}</p>
+      <div class="grid" id="jobGrid">${jobs.map((j) => jobCard(j, role)).join("")
+        || emptyState("💼", "Nenhuma vaga ainda", "Publique a primeira na aba Publicar.")}</div>`;
     bindJobButtons(panel);
-  });
+    return;
+  }
+  const f = jobFilters;
+  panel.innerHTML = `
+    <div class="searchbar">
+      <input id="search" type="search" aria-label="Buscar vagas" placeholder="Buscar vaga, categoria ou cidade…"
+        value="${esc(f.q)}" autocomplete="off" />
+      <button class="secondary" id="filtersToggle" aria-expanded="${f.open}" aria-controls="filtersPanel">Filtros</button>
+    </div>
+    <div class="filters ${f.open ? "open" : ""}" id="filtersPanel">
+      <div><label for="fCategory">Categoria</label>
+        <select id="fCategory"><option value="">Todas</option></select></div>
+      <div><label for="fLocation">Local</label>
+        <select id="fLocation"><option value="">Todos</option></select></div>
+      <div><label for="fMin">Diária mín. (R$)</label>
+        <input id="fMin" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="${esc(f.min)}" /></div>
+      <div><label for="fMax">Diária máx. (R$)</label>
+        <input id="fMax" type="number" min="0" step="1" inputmode="numeric" placeholder="Sem teto" value="${esc(f.max)}" /></div>
+      <div><label for="fSort">Ordenar</label>
+        <select id="fSort">
+          <option value="recent" ${f.sort === "recent" ? "selected" : ""}>Mais recentes</option>
+          <option value="daily_desc" ${f.sort === "daily_desc" ? "selected" : ""}>Maior diária</option>
+          <option value="daily_asc" ${f.sort === "daily_asc" ? "selected" : ""}>Menor diária</option>
+        </select></div>
+      <button class="secondary" id="clearFilters">Limpar filtros</button>
+    </div>
+    <div class="chips active-filters" id="activeFilters"></div>
+    <p class="muted count" id="jobCount" aria-live="polite">Carregando…</p>
+    <div class="grid" id="jobGrid"></div>`;
+
+  const fillOptions = (id, values, current, allLabel) => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    sel.innerHTML = `<option value="">${allLabel}</option>`
+      + values.map((v) => `<option value="${esc(v)}" ${v === current ? "selected" : ""}>${esc(v)}</option>`).join("");
+  };
+  const renderChips = () => {
+    const chips = [];
+    if (f.q) chips.push(["q", `“${f.q}”`]);
+    if (f.category) chips.push(["category", f.category]);
+    if (f.location) chips.push(["location", f.location]);
+    if (f.min) chips.push(["min", `a partir de R$ ${f.min}`]);
+    if (f.max) chips.push(["max", `até R$ ${f.max}`]);
+    if (f.sort !== "recent") chips.push(["sort", f.sort === "daily_desc" ? "Maior diária" : "Menor diária"]);
+    document.getElementById("activeFilters").innerHTML = chips
+      .map(([key, label]) => `<button class="chip" data-clear="${key}" aria-label="Remover filtro ${esc(label)}">${esc(label)} ✕</button>`).join("");
+    panel.querySelectorAll("[data-clear]").forEach((b) => b.onclick = () => {
+      const key = b.dataset.clear;
+      if (key === "sort") f.sort = "recent"; else f[key] = "";
+      syncInputs(); loadJobs();
+    });
+  };
+  const syncInputs = () => {
+    document.getElementById("search").value = f.q;
+    fillOptions("fCategory", jobFacets.categories, f.category, "Todas");
+    fillOptions("fLocation", jobFacets.locations, f.location, "Todos");
+    document.getElementById("fMin").value = f.min;
+    document.getElementById("fMax").value = f.max;
+    document.getElementById("fSort").value = f.sort;
+  };
+  const clearAll = () => {
+    Object.assign(f, { q: "", category: "", location: "", min: "", max: "", sort: "recent" });
+    syncInputs(); loadJobs();
+  };
+  async function loadJobs() {
+    const seq = ++jobSearchSeq;
+    const params = new URLSearchParams();
+    if (f.q) params.set("q", f.q);
+    if (f.category) params.set("category", f.category);
+    if (f.location) params.set("location", f.location);
+    const min = Number(f.min), max = Number(f.max);
+    if (f.min && min >= 0) params.set("minDailyCents", String(Math.round(min * 100)));
+    if (f.max && max >= 0) params.set("maxDailyCents", String(Math.round(max * 100)));
+    if (f.sort !== "recent") params.set("sort", f.sort);
+    try {
+      const data = await api(`/api/jobs?${params}`);
+      if (seq !== jobSearchSeq || !document.getElementById("jobGrid")) return; // resposta antiga
+      if (data.filters) { jobFacets = data.filters; syncInputs(); }
+      renderChips();
+      document.getElementById("jobCount").textContent =
+        `${data.total} ${data.total === 1 ? "vaga" : "vagas"}`;
+      document.getElementById("jobGrid").innerHTML = data.jobs.map((j) => jobCard(j, role)).join("")
+        || `<div class="card empty"><span class="eic" aria-hidden="true">🔎</span><h3>Nenhuma vaga encontrada</h3>
+            <p>Ajuste a busca ou limpe os filtros.</p>
+            ${jobFiltersActive() ? `<button class="secondary" id="emptyClear">Limpar filtros</button>` : ""}</div>`;
+      document.getElementById("emptyClear")?.addEventListener("click", clearAll);
+      bindJobButtons(panel);
+    } catch (e) {
+      if (seq !== jobSearchSeq) return;
+      document.getElementById("jobCount").textContent = e.message;
+    }
+  }
+  const debounced = () => { clearTimeout(jobSearchTimer); jobSearchTimer = setTimeout(loadJobs, 300); };
+  document.getElementById("search").addEventListener("input", (e) => { f.q = e.target.value.trim(); debounced(); });
+  document.getElementById("fCategory").addEventListener("change", (e) => { f.category = e.target.value; loadJobs(); });
+  document.getElementById("fLocation").addEventListener("change", (e) => { f.location = e.target.value; loadJobs(); });
+  document.getElementById("fSort").addEventListener("change", (e) => { f.sort = e.target.value; loadJobs(); });
+  document.getElementById("fMin").addEventListener("input", (e) => { f.min = e.target.value; debounced(); });
+  document.getElementById("fMax").addEventListener("input", (e) => { f.max = e.target.value; debounced(); });
+  document.getElementById("clearFilters").onclick = clearAll;
+  document.getElementById("filtersToggle").onclick = (e) => {
+    f.open = !f.open;
+    document.getElementById("filtersPanel").classList.toggle("open", f.open);
+    e.currentTarget.setAttribute("aria-expanded", String(f.open));
+  };
+  syncInputs();
+  await loadJobs();
 }
 const jobCard = (j, role) => `<article class="card hover">
   <span class="badge">${esc(j.category)}</span> <span class="badge ok">${esc(statusLabel(j.status))}</span>
-  <h3 style="margin-top:10px">${esc(j.title)}</h3>
-  <p class="muted">${esc(j.companyName)} · ${esc(j.location)}</p>
-  <p>${esc(j.description)}</p>
+  <h3 class="clamp2" style="margin-top:10px" title="${esc(j.title)}">${esc(j.title)}</h3>
+  <p class="muted clamp1" title="${esc(j.companyName)} · ${esc(j.location)}">${esc(j.companyName)} · ${esc(j.location)}</p>
+  <p class="clamp2">${esc(j.description)}</p>
   <p class="muted small">${breakdown(j.dailyCents ?? j.budgetCents, j.feeCents, j.totalCents)}${j.creditAppliedCents ? `<br/>Crédito aplicado: <strong>${money(j.creditAppliedCents)}</strong> · cobrado (simulado): <strong>${money(j.chargedCents)}</strong>` : ""}</p>
   <div class="row spread"><span class="price">${money(j.dailyCents ?? j.budgetCents)} <span class="muted small">diária integral</span></span>
   ${role === "freelancer" ? `<span class="row"><button data-apply="${j.id}">Candidatar-se</button>

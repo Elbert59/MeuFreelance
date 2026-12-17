@@ -633,4 +633,56 @@ test("carteira da empresa: estorno vira disponível, crédito não é sacável, 
 });
 
 
+test("busca e filtros de vagas: acento, categoria, local, faixa, ordenação e invisível", async () => {
+  const empresa = await login("empresa@demo.com");
+  const mk = (body) => createPublishedJob(empresa, body);
+  const a = await mk({ title: "Zeladoria noturna predial", category: "ZeladoriaTeste", location: "São José/SP — presencial", description: "Ronda e portaria.", budgetCents: 40000 });
+  const b = await mk({ title: "Zeladoria diurna comercial", category: "ZeladoriaTeste", location: "Curitiba/PR — presencial", description: "Portaria comercial.", budgetCents: 90000 });
+  const c = await mk({ title: "Jardinagem de condomínio", category: "JardinagemTeste", location: "São José/SP — presencial", description: "Poda e manutenção de jardim.", budgetCents: 65000 });
+  // Datas controladas para a ordenação "mais recentes" ser determinística.
+  const setWhen = (id, iso) => { const j = db.jobs.get(id); j.createdAt = iso; j.publishedAt = iso; };
+  setWhen(a.data.job.id, "2026-12-10T10:00:00.000Z");
+  setWhen(b.data.job.id, "2026-12-12T10:00:00.000Z");
+  setWhen(c.data.job.id, "2026-12-11T10:00:00.000Z");
+  // Vaga aguardando pagamento com o mesmo termo: nunca aparece no público.
+  const pending = await createJob(empresa, { title: "Zeladoria aguardando pagamento", category: "ZeladoriaTeste", location: "São José/SP — presencial", description: "Não publicada.", budgetCents: 50000 });
+  assert.equal(pending.status, 201);
+
+  const titles = (r) => r.data.jobs.map((j) => j.title);
+  // Busca sem acento/caixa encontra "São José" e "condomínio"; termos combinam (E).
+  let r = await call("/api/jobs?q=sao%20jose%20zeladoria");
+  assert.deepEqual(titles(r), ["Zeladoria noturna predial"]);
+  r = await call("/api/jobs?q=CONDOMINIO");
+  assert.deepEqual(titles(r), ["Jardinagem de condomínio"]);
+  // Categoria (normalizada) + facetas derivadas das vagas abertas.
+  r = await call("/api/jobs?category=zeladoriateste");
+  assert.equal(r.data.total, 2);
+  assert.ok(r.data.filters.categories.includes("ZeladoriaTeste"));
+  assert.ok(r.data.filters.locations.some((l) => l.includes("São José")));
+  // Local por trecho normalizado.
+  r = await call("/api/jobs?location=curitiba&category=ZeladoriaTeste");
+  assert.deepEqual(titles(r), ["Zeladoria diurna comercial"]);
+  // Faixa de diária em centavos (inclusiva).
+  r = await call("/api/jobs?category=ZeladoriaTeste&minDailyCents=40000&maxDailyCents=40000");
+  assert.deepEqual(titles(r), ["Zeladoria noturna predial"]);
+  r = await call("/api/jobs?minDailyCents=60000&maxDailyCents=90000&q=zeladoria");
+  assert.deepEqual(titles(r), ["Zeladoria diurna comercial"]);
+  // Ordenações dentro da categoria de teste.
+  r = await call("/api/jobs?category=ZeladoriaTeste&sort=daily_desc");
+  assert.deepEqual(titles(r), ["Zeladoria diurna comercial", "Zeladoria noturna predial"]);
+  r = await call("/api/jobs?category=ZeladoriaTeste&sort=daily_asc");
+  assert.deepEqual(titles(r), ["Zeladoria noturna predial", "Zeladoria diurna comercial"]);
+  r = await call("/api/jobs?category=ZeladoriaTeste&sort=recent");
+  assert.deepEqual(titles(r), ["Zeladoria diurna comercial", "Zeladoria noturna predial"]);
+  // Combinação sem resultado e parâmetros inválidos = 400 claro.
+  r = await call("/api/jobs?q=zeladoria&location=curitiba&maxDailyCents=10000");
+  assert.equal(r.data.total, 0);
+  assert.equal((await call("/api/jobs?sort=barata")).status, 400);
+  assert.equal((await call("/api/jobs?minDailyCents=-5")).status, 400);
+  assert.equal((await call("/api/jobs?minDailyCents=90000&maxDailyCents=10000")).status, 400);
+  // A aguardando pagamento segue invisível mesmo casando com a busca.
+  r = await call("/api/jobs?q=aguardando%20pagamento");
+  assert.equal(r.data.total, 0);
+});
+
 test.after(() => server.close());

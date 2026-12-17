@@ -42,18 +42,26 @@ function seed() {
   };
   db.users.set(empresa.id, empresa);
   db.users.set(freelancer.id, freelancer);
+  // Variedade para busca/filtros serem testáveis: categorias, cidades e
+  // diárias diferentes, com datas escalonadas (ordenação "mais recentes").
   const jobs = [
-    { title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada." },
-    { title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, description: "Landing page responsiva com identidade visual existente." },
-    { title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, description: "Inspeção de quadro elétrico e relatório fotográfico." },
+    { title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, daysAgo: 0, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada." },
+    { title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, daysAgo: 1, description: "Landing page responsiva com identidade visual existente." },
+    { title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, daysAgo: 2, description: "Inspeção de quadro elétrico e relatório fotográfico." },
+    { title: "Limpeza pós-obra de escritório", category: "Limpeza", location: "São Paulo/SP — presencial", budgetCents: 35000, daysAgo: 3, description: "Limpeza completa de escritório de 200 m² após reforma." },
+    { title: "Fotografia de evento corporativo", category: "Eventos", location: "Curitiba/PR — presencial", budgetCents: 95000, daysAgo: 4, description: "Cobertura fotográfica de evento com entrega editada em 48h." },
+    { title: "Suporte técnico remoto nível 1", category: "Tecnologia", location: "Remoto", budgetCents: 45000, daysAgo: 5, description: "Atendimento a chamados e triagem de incidentes durante o dia." },
+    { title: "Entregas urbanas com moto própria", category: "Logística", location: "Belo Horizonte/MG — presencial", budgetCents: 28000, daysAgo: 6, description: "Rota de entregas no centro, combustível por conta da empresa." },
+    { title: "Pintura de fachada comercial", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 150000, daysAgo: 7, description: "Pintura externa com andaime e material fornecidos." },
   ];
-  for (const j of jobs) {
+  for (const { daysAgo, ...j } of jobs) {
+    const at = new Date(Date.now() - daysAgo * 86400000).toISOString();
     // Taxa da plataforma: 10% sobre a diária, paga só pela empresa.
     const feeCents = Math.round(j.budgetCents * 0.10);
-    const job = { id: newId("job"), companyId: empresa.id, status: "aberta", createdAt: new Date().toISOString(), ...j,
+    const job = { id: newId("job"), companyId: empresa.id, status: "aberta", createdAt: at, ...j,
       dailyCents: j.budgetCents, feeCents, totalCents: j.budgetCents + feeCents, creditAppliedCents: 0,
       chargedCents: j.budgetCents + feeCents, simulatedPixCode: null,
-      paidAt: new Date().toISOString(), publishedAt: new Date().toISOString(), cancelledAt: null };
+      paidAt: at, publishedAt: at, cancelledAt: null };
     db.jobs.set(job.id, job);
     // Vagas do seed já nascem publicadas (pagamento simulado já confirmado):
     // total (diária + taxa) retido em escrow SIMULADO.

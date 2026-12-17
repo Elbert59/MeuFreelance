@@ -52,6 +52,51 @@ function authUser(req) {
 const requireRole = (user, role) => user && user.role === role;
 
 const jobView = (job) => ({ ...job, companyName: db.users.get(job.companyId)?.name || "Empresa" });
+
+// Busca/filtros de vagas: normalização sem acentos/caixa para "sao paulo"
+// encontrar "São Paulo". Parâmetros inválidos = 400 claro (nunca ignorar em
+// silêncio, para o cliente não achar que filtrou quando não filtrou).
+const normalizeText = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .toLowerCase().trim().replace(/\s+/g, " ");
+const JOB_SORTS = ["recent", "daily_desc", "daily_asc"];
+function parseJobFilters(params) {
+  const sort = params.get("sort") || "recent";
+  if (!JOB_SORTS.includes(sort)) return { error: "Ordenação inválida. Use recent, daily_desc ou daily_asc." };
+  const cents = (name) => {
+    const raw = params.get(name);
+    if (raw === null || raw === "") return null;
+    if (!/^\d+$/.test(raw)) return undefined;
+    return Number(raw);
+  };
+  const minDailyCents = cents("minDailyCents"), maxDailyCents = cents("maxDailyCents");
+  if (minDailyCents === undefined || maxDailyCents === undefined)
+    return { error: "Faixa de diária inválida: use centavos inteiros, sem sinal." };
+  if (minDailyCents !== null && maxDailyCents !== null && minDailyCents > maxDailyCents)
+    return { error: "Diária mínima maior que a máxima." };
+  return { q: normalizeText(params.get("q")), category: normalizeText(params.get("category")),
+    location: normalizeText(params.get("location")), minDailyCents, maxDailyCents, sort };
+}
+function filterJobs(jobs, f) {
+  const daily = (j) => j.dailyCents ?? j.budgetCents;
+  const when = (j) => Date.parse(j.publishedAt || j.createdAt || 0) || 0;
+  const terms = f.q ? f.q.split(" ") : [];
+  const found = jobs.filter((j) => {
+    const haystack = normalizeText(`${j.title} ${j.description} ${j.category} ${j.location} ${db.users.get(j.companyId)?.name || ""}`);
+    return terms.every((t) => haystack.includes(t))
+      && (!f.category || normalizeText(j.category) === f.category)
+      && (!f.location || normalizeText(j.location).includes(f.location))
+      && (f.minDailyCents === null || daily(j) >= f.minDailyCents)
+      && (f.maxDailyCents === null || daily(j) <= f.maxDailyCents);
+  });
+  if (f.sort === "daily_desc") found.sort((a, b) => daily(b) - daily(a) || when(b) - when(a));
+  else if (f.sort === "daily_asc") found.sort((a, b) => daily(a) - daily(b) || when(b) - when(a));
+  else found.sort((a, b) => when(b) - when(a));
+  return found;
+}
+const jobFacets = (jobs) => ({
+  categories: [...new Set(jobs.map((j) => j.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")),
+  locations: [...new Set(jobs.map((j) => j.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")),
+});
 const contractView = (c) => ({
   ...c,
   jobTitle: db.jobs.get(c.jobId)?.title,
@@ -421,20 +466,22 @@ export const server = http.createServer(async (req, res) => {
 
     // ---------- Vagas ----------
     if (path === "/api/jobs" && req.method === "GET") {
-      const q = (url.searchParams.get("q") || "").toLowerCase();
       // ?mine=1: empresa lista as próprias vagas em qualquer estado (cancelar/estorno).
       if (url.searchParams.get("mine") === "1") {
         if (!user) return fail(res, 401, "Faça login para continuar.", origin);
         if (!requireRole(user, "empresa")) return fail(res, 403, "Somente empresas listam as próprias vagas.", origin);
         const mine = [...db.jobs.values()].filter((j) => j.companyId === user.id)
+          .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
           .map((j) => ({ ...jobView(j), payment: paymentOfJob(j.id) }));
-        return send(res, 200, { jobs: mine }, origin);
+        return send(res, 200, { jobs: mine, total: mine.length }, origin);
       }
-      const jobs = [...db.jobs.values()]
-        .filter((j) => j.status === "aberta")
-        .filter((j) => !q || `${j.title} ${j.category} ${j.location}`.toLowerCase().includes(q))
-        .map(jobView);
-      return send(res, 200, { jobs }, origin);
+      // Público/freelancer: só vagas ABERTAS (aguardando pagamento é invisível).
+      // Busca/filtros: ?q=&category=&location=&minDailyCents=&maxDailyCents=&sort=
+      const filters = parseJobFilters(url.searchParams);
+      if (filters.error) return fail(res, 400, filters.error, origin);
+      const open = [...db.jobs.values()].filter((j) => j.status === "aberta");
+      const jobs = filterJobs(open, filters).map(jobView);
+      return send(res, 200, { jobs, total: jobs.length, filters: jobFacets(open) }, origin);
     }
     if (path === "/api/jobs" && req.method === "POST") {
       if (!requireRole(user, "empresa")) return fail(res, 403, "Somente empresas publicam vagas.", origin);
