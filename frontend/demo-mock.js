@@ -24,14 +24,27 @@
   function seed() {
     const empresa = { id: "usr_empresa_demo", role: "empresa", name: "Empresa Demo Ltda", email: "empresa@demo.com", password: "Demo@12345", document: "11222333000181", documentType: "CNPJ" };
     const freelancer = { id: "usr_freelancer_demo", role: "freelancer", name: "Freelancer Demo", email: "freelancer@demo.com", password: "Demo@12345", document: "52998224725", documentType: "CPF" };
+    const seedJobs = [
+      { title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada." },
+      { title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, description: "Landing page responsiva com identidade visual existente." },
+      { title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, description: "Inspeção de quadro elétrico e relatório fotográfico." },
+    ].map((j) => {
+      const feeCents = Math.round(j.budgetCents * 0.10);
+      return { id: uid("job"), companyId: empresa.id, ...j, dailyCents: j.budgetCents, feeCents,
+        totalCents: j.budgetCents + feeCents, creditAppliedCents: 0, chargedCents: j.budgetCents + feeCents,
+        status: "aberta", createdAt: new Date().toISOString(), cancelledAt: null };
+    });
     return {
       users: [empresa, freelancer],
-      jobs: [
-        { id: uid("job"), companyId: empresa.id, title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada.", status: "aberta" },
-        { id: uid("job"), companyId: empresa.id, title: "Design de landing page", category: "Design", location: "Remoto", budgetCents: 120000, description: "Landing page responsiva com identidade visual existente.", status: "aberta" },
-        { id: uid("job"), companyId: empresa.id, title: "Manutenção elétrica preventiva", category: "Manutenção", location: "Campinas/SP — presencial", budgetCents: 60000, description: "Inspeção de quadro elétrico e relatório fotográfico.", status: "aberta" },
-      ],
-      applications: [], contracts: [], payments: [], messages: [], reviews: [], nonces: {}, readNotifications: {},
+      jobs: seedJobs,
+      applications: [], contracts: [],
+      payments: seedJobs.map((j) => ({ id: uid("pay"), jobId: j.id, contractId: null, companyId: empresa.id,
+        freelancerId: null, amountCents: j.dailyCents, dailyCents: j.dailyCents, feeCents: j.feeCents,
+        totalCents: j.totalCents, creditAppliedCents: 0, chargedCents: j.totalCents,
+        status: "retido_escrow_simulado", feeStatus: "retida", refundedCents: 0, creditGeneratedCents: 0,
+        releasedCents: 0, feeCapturedCents: 0, createdAt: j.createdAt, releasedAt: null, refundedAt: null,
+        creditGeneratedAt: null, autoReleased: false })),
+      messages: [], reviews: [], credits: [], nonces: {}, readNotifications: {},
     };
   }
   let db;
@@ -40,8 +53,26 @@
   // texto) não pode travar a demo — nesse caso recomeça do seed de demonstração.
   if (!db || typeof db !== "object" || Array.isArray(db)) db = seed();
   // Migração defensiva: bancos salvos por versões anteriores não têm as coleções novas.
-  ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews"]
+  ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews", "credits"]
     .forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
+  // Migração taxa de 10%: vagas/pagamentos/contratos antigos ganham os campos
+  // novos com padrão sensato, sem apagar dados (diária = valor antigo).
+  db.jobs.forEach((j) => { if (j && j.feeCents === undefined) {
+    j.dailyCents = j.budgetCents; j.feeCents = Math.round(j.budgetCents * 0.10);
+    j.totalCents = j.dailyCents + j.feeCents; j.creditAppliedCents = 0; j.chargedCents = j.totalCents;
+    j.cancelledAt = j.cancelledAt || null; } });
+  db.payments.forEach((pay) => { if (pay && pay.feeCents === undefined) {
+    pay.dailyCents = pay.amountCents; pay.feeCents = Math.round(pay.amountCents * 0.10);
+    pay.totalCents = pay.dailyCents + pay.feeCents; pay.creditAppliedCents = 0; pay.chargedCents = pay.totalCents;
+    pay.jobId = pay.jobId || db.contracts.find((c) => c.id === pay.contractId)?.jobId || null;
+    pay.feeStatus = pay.status.startsWith("liberado") ? "capturada" : "retida";
+    pay.refundedCents = 0; pay.creditGeneratedCents = 0;
+    pay.releasedCents = pay.status.startsWith("liberado") ? pay.dailyCents : 0;
+    pay.feeCapturedCents = pay.status.startsWith("liberado") ? pay.feeCents : 0;
+    pay.refundedAt = null; pay.creditGeneratedAt = null; pay.autoReleased = false; } });
+  db.contracts.forEach((c) => { if (c) { c.checkoutAt = c.checkoutAt || null;
+    c.confirmDeadlineAt = c.confirmDeadlineAt || null; c.cancelledBy = c.cancelledBy || null;
+    c.dispute = c.dispute || null; c.autoReleased = !!c.autoReleased; } });
   if (!db.users.length) { const fresh = seed(); db.users = fresh.users; if (!db.jobs.length) db.jobs = fresh.jobs; }
   if (!db.nonces || typeof db.nonces !== "object" || Array.isArray(db.nonces)) db.nonces = {};
   if (!db.readNotifications || typeof db.readNotifications !== "object" || Array.isArray(db.readNotifications)) db.readNotifications = {};
@@ -58,6 +89,68 @@
     payment: db.payments.find((p) => p.contractId === c.id) || null });
   const reply = (status, data) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(data) });
   const err = (status, error) => reply(status, { error });
+
+  // Taxa de 10% paga só pela empresa; crédito, estorno e liberação em 48h
+  // espelham o backend (paridade). Tudo simulado, sem dinheiro real.
+  const feeFor = (dailyCents) => Math.round(dailyCents * 0.10);
+  const paymentOfJob = (jobId) => db.payments.find((x) => x.jobId === jobId) || null;
+  const paymentOfContract = (id) => db.payments.find((x) => x.contractId === id) || null;
+  const creditBalance = (companyId) => db.credits.filter((c) => c.companyId === companyId)
+    .reduce((sum, c) => sum + c.remainingCents, 0);
+  function grantCredit(companyId, amountCents, source) {
+    if (amountCents <= 0) return;
+    db.credits.push({ id: uid("crd"), companyId, amountCents, remainingCents: amountCents,
+      source, createdAt: new Date().toISOString() });
+  }
+  function consumeCredit(companyId, amountCents) {
+    let remaining = amountCents;
+    for (const c of db.credits.filter((x) => x.companyId === companyId && x.remainingCents > 0)) {
+      if (remaining <= 0) break;
+      const use = Math.min(c.remainingCents, remaining);
+      c.remainingCents -= use; remaining -= use;
+    }
+    return amountCents - remaining;
+  }
+  function refundFull(payment) {
+    const now = new Date().toISOString();
+    payment.status = "estornado_simulado"; payment.feeStatus = "estornada";
+    payment.refundedCents = payment.chargedCents;
+    payment.creditGeneratedCents = payment.creditAppliedCents;
+    payment.refundedAt = now;
+    if (payment.creditAppliedCents > 0) {
+      grantCredit(payment.companyId, payment.creditAppliedCents, "credito_restaurado_cancelamento_vaga");
+      payment.creditGeneratedAt = now;
+    }
+  }
+  function refundDailyFeeToCredit(payment, source) {
+    const now = new Date().toISOString();
+    const creditOnDaily = Math.max(0, payment.creditAppliedCents - payment.feeCents);
+    payment.status = "estornado_simulado"; payment.feeStatus = "convertida_em_credito";
+    payment.refundedCents = payment.dailyCents - creditOnDaily;
+    payment.creditGeneratedCents = payment.feeCents + creditOnDaily;
+    payment.refundedAt = now; payment.creditGeneratedAt = now;
+    grantCredit(payment.companyId, payment.creditGeneratedCents, source);
+  }
+  function releasePayment(contract, payment, auto) {
+    const now = new Date().toISOString();
+    contract.status = "concluido"; contract.completedAt = now; contract.autoReleased = !!auto;
+    if (payment) {
+      payment.status = "liberado_simulado"; payment.feeStatus = "capturada";
+      payment.releasedCents = payment.dailyCents; payment.feeCapturedCents = payment.feeCents;
+      payment.releasedAt = now; payment.autoReleased = !!auto;
+    }
+  }
+  function processAutoRelease() {
+    let changed = false;
+    db.contracts.forEach((c) => {
+      if (c.status === "aguardando_confirmacao" && c.confirmDeadlineAt
+          && new Date(c.confirmDeadlineAt).getTime() <= Date.now()) {
+        releasePayment(c, paymentOfContract(c.id), true); changed = true;
+      }
+    });
+    if (changed) save();
+  }
+  const ACTIVE = ["aguardando_checkin", "em_execucao", "aguardando_confirmacao", "em_disputa"];
 
   const realFetch = window.fetch.bind(window);
   window.fetch = function (url, options = {}) {
@@ -94,29 +187,62 @@
     }
     if (path === "jobs" && method === "GET") {
       const q = (query.get("q") || "").toLowerCase();
+      if (query.get("mine") === "1") {
+        if (!me) return err(401, "Faça login para continuar.");
+        if (me.role !== "empresa") return err(403, "Somente empresas listam as próprias vagas.");
+        processAutoRelease();
+        return reply(200, { jobs: db.jobs.filter((j) => j.companyId === me.id)
+          .map((j) => ({ ...jobView(j), payment: paymentOfJob(j.id) })) });
+      }
       return reply(200, { jobs: db.jobs.filter((j) => j.status === "aberta")
         .filter((j) => !q || `${j.title} ${j.category} ${j.location}`.toLowerCase().includes(q)).map(jobView) });
     }
     if (!me) return err(401, "Faça login para continuar.");
+    processAutoRelease();
     if (path === "me") return reply(200, { user: pub(me) });
     if (path === "dashboard") {
       const mine = (c) => c.companyId === me.id || c.freelancerId === me.id;
       return reply(200, { role: me.role,
         openJobs: db.jobs.filter((j) => j.status === "aberta" && (me.role === "freelancer" || j.companyId === me.id)).length,
         applications: db.applications.filter((a) => me.role === "empresa" ? a.companyId === me.id : a.freelancerId === me.id).length,
-        activeContracts: db.contracts.filter((c) => mine(c) && c.status !== "concluido").length,
-        paymentsHeldCents: db.payments.filter((p) => mine(p) && p.status.startsWith("retido")).reduce((s, p) => s + p.amountCents, 0),
+        activeContracts: db.contracts.filter((c) => mine(c) && ACTIVE.includes(c.status)).length,
+        paymentsHeldCents: db.payments.filter((p) => mine(p) && p.status.startsWith("retido")).reduce((s, p) => s + (p.totalCents ?? p.amountCents), 0),
+        creditBalanceCents: me.role === "empresa" ? creditBalance(me.id) : 0,
         messages: db.messages.filter((m) => m.toId === me.id && !m.readAt).length });
     }
     if (path === "jobs" && method === "POST") {
       if (me.role !== "empresa") return err(403, "Somente empresas publicam vagas.");
       if (!body.title || !body.category || !body.location || !body.description) return err(400, "Preencha título, categoria, local e descrição.");
-      if (!Number.isInteger(body.budgetCents) || body.budgetCents <= 0) return err(400, "Informe um valor válido.");
-      const job = { id: uid("job"), companyId: me.id, title: body.title, category: body.category, location: body.location, description: body.description, budgetCents: body.budgetCents, status: "aberta" };
-      db.jobs.push(job); save();
-      return reply(201, { job: jobView(job) });
+      if (!Number.isInteger(body.budgetCents) || body.budgetCents <= 0) return err(400, "Informe um valor válido para a diária.");
+      const dailyCents = body.budgetCents;
+      const feeCents = feeFor(dailyCents);
+      const totalCents = dailyCents + feeCents;
+      const creditAppliedCents = consumeCredit(me.id, Math.min(creditBalance(me.id), totalCents));
+      const job = { id: uid("job"), companyId: me.id, title: body.title, category: body.category, location: body.location, description: body.description, budgetCents: body.budgetCents,
+        dailyCents, feeCents, totalCents, creditAppliedCents, chargedCents: totalCents - creditAppliedCents,
+        status: "aberta", createdAt: new Date().toISOString(), cancelledAt: null };
+      db.jobs.push(job);
+      const payment = { id: uid("pay"), jobId: job.id, contractId: null, companyId: me.id, freelancerId: null,
+        amountCents: dailyCents, dailyCents, feeCents, totalCents, creditAppliedCents,
+        chargedCents: job.chargedCents, status: "retido_escrow_simulado", feeStatus: "retida",
+        refundedCents: 0, creditGeneratedCents: 0, releasedCents: 0, feeCapturedCents: 0,
+        createdAt: job.createdAt, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
+      db.payments.push(payment); save();
+      return reply(201, { job: { ...jobView(job), payment } });
     }
     let m;
+    if ((m = path.match(/^jobs\/([^/]+)\/cancel$/)) && method === "POST") {
+      if (me.role !== "empresa") return err(403, "Somente a empresa cancela a vaga.");
+      const job = db.jobs.find((j) => j.id === m[1]);
+      if (!job || job.companyId !== me.id) return err(404, "Vaga não encontrada.");
+      if (job.status !== "aberta") return err(409, "Só é possível cancelar uma vaga aberta e não preenchida.");
+      job.status = "cancelada"; job.cancelledAt = new Date().toISOString();
+      db.applications.forEach((a) => { if (a.jobId === job.id && a.status === "pendente") { a.status = "recusada"; a.closedReason = "vaga_cancelada"; } });
+      const payment = paymentOfJob(job.id);
+      if (payment) refundFull(payment);
+      save();
+      return reply(200, { job: { ...jobView(job), payment } });
+    }
     if ((m = path.match(/^jobs\/([^/]+)\/apply$/)) && method === "POST") {
       if (me.role !== "freelancer") return err(403, "Somente freelancers se candidatam.");
       const job = db.jobs.find((j) => j.id === m[1]);
@@ -139,9 +265,22 @@
       app.status = "aceita"; job.status = "preenchida";
       // As demais candidaturas pendentes da mesma vaga são recusadas automaticamente.
       db.applications.forEach((a) => { if (a.jobId === job.id && a.id !== app.id && a.status === "pendente") a.status = "recusada"; });
-      const contract = { id: uid("ctr"), jobId: job.id, companyId: me.id, freelancerId: app.freelancerId, status: "aguardando_checkin", checkinAt: null };
+      const contract = { id: uid("ctr"), jobId: job.id, companyId: me.id, freelancerId: app.freelancerId, status: "aguardando_checkin", createdAt: new Date().toISOString(), checkinAt: null, checkoutAt: null, confirmDeadlineAt: null, completedAt: null, cancelledBy: null, cancelledAt: null, dispute: null, autoReleased: false };
       db.contracts.push(contract);
-      db.payments.push({ id: uid("pay"), contractId: contract.id, companyId: me.id, freelancerId: app.freelancerId, amountCents: job.budgetCents, status: "retido_escrow_simulado", releasedAt: null });
+      let payment = paymentOfJob(job.id);
+      if (!payment) {
+        const feeCents = feeFor(job.budgetCents);
+        payment = { id: uid("pay"), jobId: job.id, contractId: null, companyId: me.id, freelancerId: null,
+          amountCents: job.budgetCents, dailyCents: job.budgetCents, feeCents,
+          totalCents: job.budgetCents + feeCents, creditAppliedCents: 0, chargedCents: job.budgetCents + feeCents,
+          status: "retido_escrow_simulado", feeStatus: "retida", refundedCents: 0, creditGeneratedCents: 0,
+          releasedCents: 0, feeCapturedCents: 0, createdAt: new Date().toISOString(), releasedAt: null,
+          refundedAt: null, creditGeneratedAt: null, autoReleased: false };
+        db.payments.push(payment);
+      }
+      payment.contractId = contract.id;
+      payment.freelancerId = app.freelancerId;
+      payment.feeStatus = "capturada_no_aceite";
       save();
       return reply(201, { contract: contractView(contract) });
     }
@@ -170,33 +309,89 @@
       contract.status = "em_execucao"; contract.checkinAt = rec.usedAt; save();
       return reply(200, { contract: contractView(contract), message: "Check-in confirmado. Serviço iniciado." });
     }
-    if ((m = path.match(/^contracts\/([^/]+)\/complete$/)) && method === "POST") {
+    if ((m = path.match(/^contracts\/([^/]+)\/(cancel|no-show|checkout|complete|dispute|dispute\/respond|dispute\/withdraw|dispute\/accept-refund)$/)) && method === "POST") {
       const contract = db.contracts.find((c) => c.id === m[1]);
-      if (!contract || contract.companyId !== me.id) return err(404, "Contrato não encontrado.");
-      if (contract.status !== "em_execucao") return err(409, "Serviço precisa estar em execução (check-in feito).");
-      contract.status = "concluido";
-      const payment = db.payments.find((p) => p.contractId === contract.id);
-      if (payment) { payment.status = "liberado_simulado"; payment.releasedAt = new Date().toISOString(); }
+      const action = m[2];
+      if (!contract || (contract.companyId !== me.id && contract.freelancerId !== me.id))
+        return err(404, "Contrato não encontrado.");
+      const payment = paymentOfContract(contract.id);
+      const isCompany = contract.companyId === me.id;
+      if (action === "cancel") {
+        if (contract.status !== "aguardando_checkin") return err(409, "Só é possível cancelar antes do check-in.");
+        contract.status = "cancelado"; contract.cancelledBy = me.id;
+        contract.cancelledAt = new Date().toISOString();
+        contract.cancelReason = String(body.reason || "").trim().slice(0, 500) || null;
+        if (payment) refundDailyFeeToCredit(payment, "contract.cancel_refund_credit");
+      } else if (action === "no-show") {
+        if (!isCompany) return err(403, "Somente a empresa registra falta.");
+        if (contract.status !== "aguardando_checkin") return err(409, "Falta só pode ser registrada aguardando check-in.");
+        contract.status = "falta_registrada"; contract.noShowAt = new Date().toISOString();
+        if (payment) refundDailyFeeToCredit(payment, "contract.no_show_refund_credit");
+      } else if (action === "checkout") {
+        if (isCompany) return err(403, "Somente o freelancer marca o serviço como concluído.");
+        if (contract.status !== "em_execucao") return err(409, "Serviço precisa estar em execução para concluir.");
+        contract.status = "aguardando_confirmacao";
+        contract.checkoutAt = new Date().toISOString();
+        contract.confirmDeadlineAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+      } else if (action === "complete") {
+        if (!isCompany) return err(403, "Somente a empresa confirma a conclusão.");
+        if (!["em_execucao", "aguardando_confirmacao"].includes(contract.status))
+          return err(409, contract.status === "em_disputa"
+            ? "Contrato em disputa: retire a contestação para liberar."
+            : "Serviço precisa estar em execução ou aguardando confirmação.");
+        releasePayment(contract, payment, false);
+      } else if (action === "dispute") {
+        if (!isCompany) return err(403, "Somente a empresa contesta a conclusão.");
+        if (contract.status !== "aguardando_confirmacao") return err(409, "Contestação só dentro do prazo de 48h após o checkout.");
+        const reason = String(body.reason || "").trim();
+        if (reason.length < 5) return err(400, "Descreva o motivo da contestação.");
+        contract.status = "em_disputa";
+        contract.dispute = { reason: reason.slice(0, 1000), openedAt: new Date().toISOString(), openedBy: me.id, response: null, respondedAt: null };
+      } else if (action === "dispute/respond") {
+        if (isCompany) return err(403, "Somente o freelancer responde à contestação.");
+        if (contract.status !== "em_disputa") return err(409, "Contrato não está em disputa.");
+        const response = String(body.response || "").trim();
+        if (response.length < 2) return err(400, "Escreva sua resposta à contestação.");
+        contract.dispute.response = response.slice(0, 1000);
+        contract.dispute.respondedAt = new Date().toISOString();
+      } else if (action === "dispute/withdraw") {
+        if (!isCompany) return err(403, "Somente a empresa retira a contestação.");
+        if (contract.status !== "em_disputa") return err(409, "Contrato não está em disputa.");
+        contract.dispute.withdrawnAt = new Date().toISOString();
+        releasePayment(contract, payment, false);
+      } else if (action === "dispute/accept-refund") {
+        if (isCompany) return err(403, "Somente o freelancer aceita o estorno.");
+        if (contract.status !== "em_disputa") return err(409, "Contrato não está em disputa.");
+        contract.status = "cancelado"; contract.cancelledBy = me.id;
+        contract.cancelledAt = new Date().toISOString();
+        contract.cancelReason = "estorno_aceito_em_disputa";
+        if (payment) refundDailyFeeToCredit(payment, "contract.dispute_refund_accepted");
+      }
       save();
       return reply(200, { contract: contractView(contract) });
     }
     if (path === "payments") return reply(200, { payments: db.payments
       .filter((p) => p.companyId === me.id || p.freelancerId === me.id)
-      .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === db.contracts.find((c) => c.id === p.contractId)?.jobId)?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name })) });
+      .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === (p.jobId || db.contracts.find((c) => c.id === p.contractId)?.jobId))?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name })) });
 
     if (path === "finance") {
       const payments = db.payments
         .filter((p) => p.companyId === me.id || p.freelancerId === me.id)
-        .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === db.contracts.find((c) => c.id === p.contractId)?.jobId)?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name }));
-      const sum = (list) => list.reduce((x, p) => x + p.amountCents, 0);
+        .map((p) => ({ ...p, jobTitle: db.jobs.find((j) => j.id === (p.jobId || db.contracts.find((c) => c.id === p.contractId)?.jobId))?.title, freelancerName: userById(p.freelancerId)?.name, companyName: userById(p.companyId)?.name }));
       const held = payments.filter((p) => p.status.startsWith("retido"));
       const released = payments.filter((p) => p.status.startsWith("liberado"));
+      const refunded = payments.filter((p) => p.status === "estornado_simulado");
+      const sumBy = (list, f) => list.reduce((x, p) => x + (f(p) || 0), 0);
       // Escrow SIMULADO, igual ao backend: nenhum dinheiro real é movimentado.
-      return reply(200, { simulated: true, totals: {
-        heldCents: sum(held), heldCount: held.length,
-        releasedCents: sum(released), releasedCount: released.length,
-        movedCents: sum(payments), count: payments.length,
-      }, payments });
+      return reply(200, { simulated: true, feeRate: 0.10, totals: {
+        heldCents: sumBy(held, (p) => p.totalCents ?? p.amountCents), heldCount: held.length,
+        releasedCents: sumBy(released, (p) => p.releasedCents ?? p.amountCents), releasedCount: released.length,
+        feeCapturedCents: sumBy(payments, (p) => p.feeCapturedCents),
+        refundedCents: sumBy(refunded, (p) => p.refundedCents), refundedCount: refunded.length,
+        creditGeneratedCents: sumBy(payments, (p) => p.creditGeneratedCents),
+        creditBalanceCents: me.role === "empresa" ? creditBalance(me.id) : 0,
+        movedCents: sumBy(payments, (p) => p.totalCents ?? p.amountCents), count: payments.length,
+      }, credits: me.role === "empresa" ? db.credits.filter((c) => c.companyId === me.id) : [], payments });
     }
     if (path === "profile") {
       const mine = (c) => c.companyId === me.id || c.freelancerId === me.id;
@@ -204,10 +399,12 @@
       return reply(200, { user: pub(me), stats: {
         jobs: me.role === "empresa" ? db.jobs.filter((j) => j.companyId === me.id).length : db.jobs.filter((j) => j.status === "aberta").length,
         applications: db.applications.filter((a) => me.role === "empresa" ? a.companyId === me.id : a.freelancerId === me.id).length,
-        contractsActive: db.contracts.filter((c) => mine(c) && c.status !== "concluido").length,
+        contractsActive: db.contracts.filter((c) => mine(c) && ACTIVE.includes(c.status)).length,
         contractsDone: db.contracts.filter((c) => mine(c) && c.status === "concluido").length,
-        heldCents: db.payments.filter((p) => mine(p) && p.status.startsWith("retido")).reduce((x, p) => x + p.amountCents, 0),
-        releasedCents: db.payments.filter((p) => mine(p) && p.status.startsWith("liberado")).reduce((x, p) => x + p.amountCents, 0),
+        noShows: db.contracts.filter((c) => c.freelancerId === me.id && c.status === "falta_registrada").length,
+        heldCents: db.payments.filter((p) => mine(p) && p.status.startsWith("retido")).reduce((x, p) => x + (p.totalCents ?? p.amountCents), 0),
+        releasedCents: db.payments.filter((p) => mine(p) && p.status.startsWith("liberado")).reduce((x, p) => x + (p.releasedCents ?? p.amountCents), 0),
+        creditBalanceCents: me.role === "empresa" ? creditBalance(me.id) : 0,
         ratingCount: received.length,
         ratingAvg: received.length ? Math.round((received.reduce((x, r) => x + r.rating, 0) / received.length) * 10) / 10 : null,
       } });
@@ -250,22 +447,53 @@
         .forEach((a) => list.push({ id: "n_" + a.id, icon: "🎉", tab: "contratos",
           title: "Candidatura aceita", detail: `Você foi contratado(a) para “${jobTitle(a.jobId)}”. Aguarde o código de check-in da empresa.` }));
       if (me.role === "freelancer") db.applications.filter((a) => a.freelancerId === me.id && a.status === "recusada")
-        .forEach((a) => list.push({ id: "n_" + a.id, icon: "📭", tab: "candidaturas",
-          title: "Candidatura não selecionada", detail: `A vaga “${jobTitle(a.jobId)}” foi preenchida por outro freelancer. Continue explorando novas vagas.` }));
+        .forEach((a) => list.push(a.closedReason === "vaga_cancelada"
+          ? { id: "n_" + a.id, icon: "🚫", tab: "candidaturas",
+              title: "Vaga cancelada pela empresa", detail: `A vaga “${jobTitle(a.jobId)}” foi cancelada antes de ser preenchida. Continue explorando novas vagas.` }
+          : { id: "n_" + a.id, icon: "📭", tab: "candidaturas",
+              title: "Candidatura não selecionada", detail: `A vaga “${jobTitle(a.jobId)}” foi preenchida por outro freelancer. Continue explorando novas vagas.` }));
       db.contracts.filter((c) => c.companyId === me.id || c.freelancerId === me.id).forEach((c) => {
         if (c.status === "aguardando_checkin") list.push({ id: "n_ctr_" + c.id, icon: "📷", tab: "contratos",
           title: me.role === "empresa" ? "Gere o código de check-in" : "Check-in pendente",
           detail: me.role === "empresa" ? `Mostre o código MF- ao freelancer na chegada para “${jobTitle(c.jobId)}”.`
             : `Na chegada, peça o código MF- à empresa para iniciar “${jobTitle(c.jobId)}”.` });
         if (c.status === "em_execucao" && me.role === "empresa") list.push({ id: "n_exec_" + c.id, icon: "🛠️", tab: "contratos",
-          title: "Serviço em execução", detail: `“${jobTitle(c.jobId)}” começou. Ao terminar, conclua para liberar o pagamento (simulado).` });
+          title: "Serviço em execução", detail: `“${jobTitle(c.jobId)}” começou. Ao terminar, confirme para liberar a diária (simulado).` });
+        if (c.status === "aguardando_confirmacao") list.push({ id: "n_checkout_" + c.id, icon: "⏳", tab: "contratos",
+          title: me.role === "empresa" ? "Confirme a conclusão do serviço" : "Aguardando confirmação da empresa",
+          detail: me.role === "empresa"
+            ? `O freelancer marcou “${jobTitle(c.jobId)}” como concluído. Confirme ou conteste até ${new Date(c.confirmDeadlineAt).toLocaleString("pt-BR")}; sem resposta, a diária é liberada automaticamente (simulado).`
+            : `Você marcou “${jobTitle(c.jobId)}” como concluído. A empresa tem até ${new Date(c.confirmDeadlineAt).toLocaleString("pt-BR")} para confirmar ou contestar; depois disso a diária é liberada automaticamente (simulado).` });
+        if (c.status === "em_disputa") list.push({ id: "n_dispute_" + c.id, icon: "⚠️", tab: "contratos",
+          title: "Contestação aberta — pagamento congelado",
+          detail: me.role === "freelancer"
+            ? `A empresa contestou “${jobTitle(c.jobId)}”: ${c.dispute?.reason || ""}. Responda no contrato ou aceite o estorno.`
+            : `Sua contestação de “${jobTitle(c.jobId)}” está aberta e o valor segue retido (simulado).` });
+        if (c.status === "em_disputa" && c.dispute?.response && me.role === "empresa")
+          list.push({ id: "n_dispute_resp_" + c.id, icon: "💬", tab: "contratos",
+            title: "Freelancer respondeu à contestação", detail: `Resposta em “${jobTitle(c.jobId)}”: ${c.dispute.response}` });
+        if (c.status === "cancelado" && c.cancelledBy && c.cancelledBy !== me.id)
+          list.push({ id: "n_cancel_" + c.id, icon: "🚫", tab: "contratos", title: "Contrato cancelado",
+            detail: `“${jobTitle(c.jobId)}” foi cancelado antes do check-in. Diária estornada à empresa e taxa convertida em crédito (simulado).` });
+        if (c.status === "falta_registrada") list.push({ id: "n_noshow_" + c.id, icon: "🚷", tab: "contratos",
+          title: me.role === "freelancer" ? "Falta registrada" : "Falta do freelancer registrada",
+          detail: me.role === "freelancer"
+            ? `A empresa registrou sua falta em “${jobTitle(c.jobId)}”. A falta fica no seu histórico.`
+            : `Falta registrada em “${jobTitle(c.jobId)}”: diária estornada e taxa em crédito (simulado).` });
         if (c.status === "concluido" && !db.reviews.some((r) => r.contractId === c.id && r.fromId === me.id))
           list.push({ id: "n_rev_" + c.id, icon: "⭐", tab: "avaliacoes",
             title: "Avalie o serviço concluído", detail: `Conte como foi “${jobTitle(c.jobId)}” para fortalecer a reputação na plataforma.` });
       });
       db.payments.filter((p) => (p.companyId === me.id || p.freelancerId === me.id) && p.status.startsWith("liberado"))
         .forEach((p) => list.push({ id: "n_pay_" + p.id, icon: "💸", tab: "pagamentos",
-          title: "Pagamento liberado (simulado)", detail: `Valor de “${jobTitle(db.contracts.find((c) => c.id === p.contractId)?.jobId)}” liberado do escrow simulado.` }));
+          title: p.autoReleased ? "Diária liberada automaticamente (simulado)" : "Pagamento liberado (simulado)",
+          detail: p.autoReleased
+            ? `Sem confirmação em 48h, a diária de “${jobTitle(p.jobId)}” foi liberada ao freelancer (Pix simulado) e a taxa de 10% capturada.`
+            : `Diária integral de “${jobTitle(p.jobId)}” liberada ao freelancer (Pix simulado); taxa de 10% paga pela empresa.` }));
+      db.payments.filter((p) => p.companyId === me.id && p.status === "estornado_simulado")
+        .forEach((p) => list.push({ id: "n_refund_" + p.id, icon: "↩️", tab: "pagamentos",
+          title: "Estorno realizado (simulado)",
+          detail: `“${jobTitle(p.jobId)}”: estorno registrado${p.creditGeneratedCents ? " e crédito gerado para a próxima vaga" : ""}. Veja o Financeiro.` }));
       const unread = db.messages.filter((m) => m.toId === me.id && !m.readAt);
       if (unread.length) list.push({ id: "n_msg_" + unread[unread.length - 1].id, icon: "💬", tab: "mensagens",
         title: "Mensagens não lidas", detail: `Você tem ${unread.length} mensagem(ns) não lida(s).` });

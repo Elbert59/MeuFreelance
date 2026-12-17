@@ -2,8 +2,12 @@
 
 Protótipo funcional para testes de layout e fluxo: empresa (CNPJ) publica vagas,
 freelancer (CPF ou CNPJ) se candidata, o pagamento fica retido (escrow **simulado**),
-o serviço só começa após **check-in por QR code de uso único** e o valor é liberado
-quando a empresa conclui o serviço.
+o serviço só começa após **check-in por QR code de uso único** e a diária é liberada
+quando a empresa confirma a conclusão (ou automaticamente após 48h).
+
+**Taxa da plataforma: 10% sobre a diária, paga só pela empresa** — o freelancer
+recebe a diária integral. Ex.: diária de R$ 100 → taxa de R$ 10 → empresa paga
+R$ 110, retidos em escrow simulado já na criação da vaga.
 
 > ⚠️ Não é produção: dados em memória (somem ao reiniciar), pagamentos simulados,
 > sem KYC real. Veja `docs/SECURITY.md` para o caminho de produção.
@@ -88,6 +92,36 @@ O que se aprova na demo é o que o sistema real faz:
 Continua fora de produção: escrow simulado, dados do backend em memória, sem
 KYC/2FA/Pix real (veja `docs/SECURITY.md`).
 
+## Taxa de 10%, estornos, crédito e disputa (2026-12-17)
+
+Política implementada em paridade (backend, frontend separado e demo):
+
+| Situação | Diária | Taxa de 10% |
+|---|---|---|
+| Criação da vaga | Retida em escrow simulado | Retida junto; só capturada no aceite |
+| Vaga não preenchida (empresa cancela) | **Estorno de 100%** | **Estorno de 100%** |
+| Cancelamento após aceite, antes do check-in | Estornada 100% à empresa | Vira **crédito** para a próxima vaga |
+| Falta do freelancer (no-show) | Estornada 100% à empresa | Vira crédito; falta fica no histórico |
+| Serviço concluído e confirmado | Liberada integral ao freelancer (Pix simulado) | Capturada pela plataforma |
+| Checkout sem resposta em **48h** | Liberada automaticamente | Capturada |
+| Contestação dentro das 48h | Congelada até retirar a contestação (libera) ou o freelancer aceitar o estorno | Segue a saída escolhida |
+
+- A quebra **diária + taxa = total** aparece antes de publicar a vaga, nos
+  contratos e no Financeiro dos dois lados (retido, liberado, taxa capturada,
+  estornado e crédito), sempre rotulado como simulação.
+- O crédito da empresa **abate automaticamente** o total da próxima vaga; se
+  essa vaga for cancelada sem preenchimento, o valor cobrado é estornado e o
+  crédito usado é restaurado (sem contar duas vezes).
+- A tela **Regras e taxa** (e a página inicial) explica a política em linguagem
+  simples. Mediação de disputa por administrador é pendência de produção.
+- **Custos/impostos (produção)**: os 10% precisam cobrir o custo do PSP/split
+  e os impostos sobre a taxa — a nota é sobre os R$ 10 da taxa, não sobre os
+  R$ 110 do total. Alíquotas e enquadramento exigem validação contábil/jurídica;
+  nada disso está implementado ou presumido neste protótipo.
+- Testes: 16/16 no backend (novos: taxa/arredondamento, estorno 100%, crédito
+  aplicado, falta, checkout/48h com relógio simulado, disputa e RBAC) + smoke
+  do mock da demo cobrindo o mesmo fluxo e a migração de dados antigos.
+
 ## Como rodar o projeto completo
 
 Pré-requisito: Node.js 20+.
@@ -111,18 +145,22 @@ Contas de demonstração (senha `Demo@12345`):
 
 1. Entre como **empresa** → *Publicar vaga* → publique.
 2. Saia, entre como **freelancer** → *Vagas disponíveis* → *Candidatar-se* e envie uma *Mensagem*.
-3. Volte como **empresa** → *Candidaturas* → *Aceitar e reter pagamento* (cria contrato + escrow simulado).
+3. Volte como **empresa** → *Candidaturas* → *Aceitar* (a taxa é capturada; o total já estava retido desde a criação da vaga).
 4. Em *Contratos e QR* → *Gerar QR de check-in* (válido por 5 minutos, uso único).
 5. Como **freelancer** → *Contratos e check-in* → escaneie com a câmera ou cole o código → serviço inicia.
    Tentar usar o mesmo QR de novo deve falhar (anti-replay).
-6. Como **empresa** → *Concluir e liberar pagamento* → veja em *Financeiro* e
-   avalie o serviço em *Avaliações* (os dois lados se avaliam uma vez).
+6. Como **freelancer** → *Marcar serviço como concluído*; como **empresa** →
+   *Confirmar e liberar diária integral* (ou conteste em até 48h; sem resposta,
+   libera automático) → veja a quebra diária/taxa em *Financeiro* e avalie em
+   *Avaliações* (os dois lados se avaliam uma vez).
+8. Teste os estornos: cancele uma vaga aberta (estorno de 100%) e um contrato
+   antes do check-in (diária estornada + taxa em crédito na próxima vaga).
 7. Confira *Perfil* (reputação) e *Notificações* (marque como lidas).
 
 ## Testes automatizados
 
 ```bash
-npm test        # 10 testes: CPF/CNPJ, cadastro, fluxo completo com QR, mensagens, aceite duplo, leitura, avaliações, perfil, notificações, financeiro
+npm test        # 16 testes: fluxo completo, aceite duplo, avaliações, notificações, financeiro, taxa de 10%, estornos, crédito, falta, 48h e disputa
 npm run build:demo  # regenera a demo em arquivo único a partir de frontend/ (fonte única)
 ```
 
@@ -161,16 +199,25 @@ meu-free/
 | GET | `/api/health` | público | Health check da API |
 | GET | `/api/me` | ambos | Usuário autenticado (documento mascarado) |
 | GET | `/api/jobs?q=` | público | Vagas abertas |
-| POST | `/api/jobs` | empresa | Publicar vaga |
+| POST | `/api/jobs` | empresa | Publicar vaga: retém diária + taxa de 10% (crédito abate o total) |
+| GET | `/api/jobs?mine=1` | empresa | Próprias vagas em qualquer estado |
+| POST | `/api/jobs/:id/cancel` | empresa | Cancela vaga aberta: estorno de 100% (diária + taxa) |
 | POST | `/api/jobs/:id/apply` | freelancer | Candidatar-se |
 | GET | `/api/applications` | ambos | Candidaturas do usuário |
 | POST | `/api/applications/:id/accept` | empresa | Aceita, cria contrato + escrow simulado, recusa as demais candidaturas da vaga (2º aceite = 409) |
 | GET | `/api/contracts` | ambos | Contratos do usuário |
 | POST | `/api/contracts/:id/checkin-token` | empresa | Gera QR assinado `MF-…` (5 min, uso único) |
 | POST | `/api/checkin` | freelancer | Valida QR e inicia o serviço |
-| POST | `/api/contracts/:id/complete` | empresa | Conclui e libera pagamento (simulado) |
+| POST | `/api/contracts/:id/cancel` | partes | Cancela antes do check-in: diária estornada, taxa em crédito |
+| POST | `/api/contracts/:id/no-show` | empresa | Registra falta: diária estornada, taxa em crédito |
+| POST | `/api/contracts/:id/checkout` | freelancer | Marca concluído; abre prazo de 48h |
+| POST | `/api/contracts/:id/complete` | empresa | Confirma e libera diária integral + captura taxa (simulado) |
+| POST | `/api/contracts/:id/dispute` | empresa | Contesta em 48h com motivo; pagamento congelado |
+| POST | `/api/contracts/:id/dispute/respond` | freelancer | Responde à contestação |
+| POST | `/api/contracts/:id/dispute/withdraw` | empresa | Retira a contestação e libera |
+| POST | `/api/contracts/:id/dispute/accept-refund` | freelancer | Aceita o estorno (diária volta, taxa em crédito) |
 | GET | `/api/payments` | ambos | Pagamentos/recebimentos |
-| GET | `/api/finance` | ambos | Totais retidos/liberados/movimentados + pagamentos (`simulated: true`) |
+| GET | `/api/finance` | ambos | Retido, diária liberada, taxa capturada, estornado, crédito + pagamentos (`simulated: true`) |
 | GET | `/api/profile` | ambos | Conta (documento mascarado), reputação e resumo de atividade |
 | GET | `/api/reviews` | ambos | Avaliações recebidas/feitas e pendentes de avaliar |
 | POST | `/api/reviews` | partes do contrato | Avalia (1–5) após a conclusão; duplicada = 409 |

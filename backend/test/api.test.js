@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 process.env.NODE_ENV = "test";
 const { server } = await import("../src/server.js");
 const { isValidCPF, isValidCNPJ } = await import("../src/validation.js");
+const { db } = await import("../src/store.js");
 
 await new Promise((r) => server.listen(0, r));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -246,9 +247,205 @@ test("financeiro calculado dos contratos, rotulado como simulação", async () =
 
   await completedContract(empresa, freelancer, 77700);
   const after = await call("/api/finance", { token: freelancer.token });
+  // Diária integral liberada ao freelancer; taxa de 10% (7770) capturada à parte.
   assert.equal(after.data.totals.releasedCents, before.data.totals.releasedCents + 77700);
-  assert.equal(after.data.totals.movedCents, after.data.totals.heldCents + after.data.totals.releasedCents);
-  assert.ok(after.data.payments.some((p) => p.amountCents === 77700 && p.status === "liberado_simulado"));
+  assert.equal(after.data.totals.feeCapturedCents, before.data.totals.feeCapturedCents + 7770);
+  assert.ok(after.data.payments.some((p) => p.dailyCents === 77700 && p.feeCents === 7770
+    && p.totalCents === 85470 && p.status === "liberado_simulado"));
+});
+
+// ---------- Taxa de 10%, estornos, crédito, 48h e disputa ----------
+async function acceptedContract(empresa, freelancer, budgetCents = 10000, title = "Serviço taxa") {
+  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title, category: "Tecnologia", location: "SP", description: "Teste", budgetCents } });
+  assert.equal(job.status, 201);
+  const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} });
+  assert.equal(app.status, 201);
+  const accepted = await call(`/api/applications/${app.data.application.id}/accept`, { method: "POST", token: empresa.token });
+  assert.equal(accepted.status, 201);
+  return { job: job.data.job, contract: accepted.data.contract };
+}
+async function checkedInContract(empresa, freelancer, budgetCents = 10000) {
+  const { job, contract } = await acceptedContract(empresa, freelancer, budgetCents);
+  const qr = await call(`/api/contracts/${contract.id}/checkin-token`, { method: "POST", token: empresa.token });
+  const checkin = await call("/api/checkin", { method: "POST", token: freelancer.token, body: { token: qr.data.token } });
+  assert.equal(checkin.status, 200);
+  return { job, contract };
+}
+
+test("taxa de 10%: diária 100 -> taxa 10 -> total 110 retido na criação; arredondamento em centavos", async () => {
+  const empresa = await login("empresa@demo.com");
+  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Diária cem", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 } });
+  assert.equal(job.status, 201);
+  assert.equal(job.data.job.dailyCents, 10000);
+  assert.equal(job.data.job.feeCents, 1000);
+  assert.equal(job.data.job.totalCents, 11000);
+  assert.equal(job.data.job.payment.status, "retido_escrow_simulado");
+  assert.equal(job.data.job.payment.feeStatus, "retida");
+  // Arredondamento: 9999 * 10% = 999,9 -> 1000 centavos.
+  const odd = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Diária ímpar", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 9999 } });
+  assert.equal(odd.data.job.feeCents, 1000);
+  assert.equal(odd.data.job.totalCents, 10999);
+});
+
+test("vaga não preenchida: cancelar estorna 100% e encerra candidaturas", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const before = await call("/api/finance", { token: empresa.token });
+  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Cancelar vaga", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 } });
+  const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} });
+  assert.equal(app.status, 201);
+
+  // Freelancer não cancela vaga; terceiro não enxerga.
+  assert.equal((await call(`/api/jobs/${job.data.job.id}/cancel`, { method: "POST", token: freelancer.token })).status, 403);
+
+  const cancelled = await call(`/api/jobs/${job.data.job.id}/cancel`, { method: "POST", token: empresa.token });
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.data.job.status, "cancelada");
+  assert.equal(cancelled.data.job.payment.status, "estornado_simulado");
+  assert.equal(cancelled.data.job.payment.refundedCents, 11000); // 100%: diária + taxa
+
+  // Cancelar de novo e candidatar-se à vaga cancelada: recusados.
+  assert.equal((await call(`/api/jobs/${job.data.job.id}/cancel`, { method: "POST", token: empresa.token })).status, 409);
+  assert.equal((await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: {} })).status, 404);
+
+  const apps = await call("/api/applications", { token: freelancer.token });
+  const mine = apps.data.applications.find((a) => a.id === app.data.application.id);
+  assert.equal(mine.status, "recusada");
+  assert.equal(mine.closedReason, "vaga_cancelada");
+
+  const notif = await call("/api/notifications", { token: freelancer.token });
+  assert.ok(notif.data.notifications.some((n) => n.title === "Vaga cancelada pela empresa"));
+  const after = await call("/api/finance", { token: empresa.token });
+  assert.equal(after.data.totals.refundedCents, before.data.totals.refundedCents + 11000);
+});
+
+test("cancelar após aceite (antes do check-in): diária estornada, taxa vira crédito aplicado na próxima vaga", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const before = await call("/api/finance", { token: empresa.token });
+  const { contract } = await acceptedContract(empresa, freelancer, 10000, "Cancelar contrato");
+  assert.equal(contract.payment.feeStatus, "capturada_no_aceite");
+
+  const cancelled = await call(`/api/contracts/${contract.id}/cancel`, { method: "POST", token: freelancer.token, body: { reason: "Imprevisto" } });
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.data.contract.status, "cancelado");
+  assert.equal(cancelled.data.contract.cancelledBy, freelancer.user.id);
+  assert.equal(cancelled.data.contract.payment.refundedCents, 10000);
+  assert.equal(cancelled.data.contract.payment.creditGeneratedCents, 1000);
+  assert.equal(cancelled.data.contract.payment.feeStatus, "convertida_em_credito");
+
+  const mid = await call("/api/finance", { token: empresa.token });
+  assert.equal(mid.data.totals.creditBalanceCents, before.data.totals.creditBalanceCents + 1000);
+
+  // Próxima vaga abate o crédito automaticamente: total 11000, crédito 1000+anterior.
+  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Usa crédito", category: "Tecnologia", location: "SP", description: "Teste", budgetCents: 10000 } });
+  assert.equal(job.data.job.creditAppliedCents, Math.min(mid.data.totals.creditBalanceCents, 11000));
+  assert.equal(job.data.job.chargedCents, 11000 - job.data.job.creditAppliedCents);
+  const after = await call("/api/finance", { token: empresa.token });
+  assert.equal(after.data.totals.creditBalanceCents, mid.data.totals.creditBalanceCents - job.data.job.creditAppliedCents);
+
+  // Transição inválida: cancelar contrato já cancelado.
+  assert.equal((await call(`/api/contracts/${contract.id}/cancel`, { method: "POST", token: empresa.token })).status, 409);
+});
+
+test("falta do freelancer: diária estornada, taxa em crédito e falta no histórico", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const profileBefore = await call("/api/profile", { token: freelancer.token });
+  const { contract } = await acceptedContract(empresa, freelancer, 20000, "Falta teste");
+
+  // Freelancer não registra a própria falta.
+  assert.equal((await call(`/api/contracts/${contract.id}/no-show`, { method: "POST", token: freelancer.token })).status, 403);
+  const noShow = await call(`/api/contracts/${contract.id}/no-show`, { method: "POST", token: empresa.token });
+  assert.equal(noShow.status, 200);
+  assert.equal(noShow.data.contract.status, "falta_registrada");
+  assert.equal(noShow.data.contract.payment.refundedCents, 20000);
+  assert.equal(noShow.data.contract.payment.creditGeneratedCents, 2000);
+
+  const profileAfter = await call("/api/profile", { token: freelancer.token });
+  assert.equal(profileAfter.data.stats.noShows, profileBefore.data.stats.noShows + 1);
+  const notif = await call("/api/notifications", { token: freelancer.token });
+  assert.ok(notif.data.notifications.some((n) => n.title === "Falta registrada"));
+  // Falta depois do check-in não existe: transição inválida.
+  assert.equal((await call(`/api/contracts/${contract.id}/no-show`, { method: "POST", token: empresa.token })).status, 409);
+});
+
+test("checkout + confirmação: diária integral liberada e taxa capturada; liberação automática em 48h", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+
+  const { contract } = await checkedInContract(empresa, freelancer, 10000);
+  // Empresa não faz checkout; freelancer não confirma.
+  assert.equal((await call(`/api/contracts/${contract.id}/checkout`, { method: "POST", token: empresa.token })).status, 403);
+  const checkout = await call(`/api/contracts/${contract.id}/checkout`, { method: "POST", token: freelancer.token });
+  assert.equal(checkout.status, 200);
+  assert.equal(checkout.data.contract.status, "aguardando_confirmacao");
+  assert.ok(new Date(checkout.data.contract.confirmDeadlineAt) > new Date(checkout.data.contract.checkoutAt));
+  assert.equal((await call(`/api/contracts/${contract.id}/complete`, { method: "POST", token: freelancer.token })).status, 403);
+
+  const notif = await call("/api/notifications", { token: empresa.token });
+  assert.ok(notif.data.notifications.some((n) => n.title === "Confirme a conclusão do serviço"));
+
+  const done = await call(`/api/contracts/${contract.id}/complete`, { method: "POST", token: empresa.token });
+  assert.equal(done.status, 200);
+  assert.equal(done.data.contract.payment.releasedCents, 10000);
+  assert.equal(done.data.contract.payment.feeCapturedCents, 1000);
+  assert.equal(done.data.contract.payment.feeStatus, "capturada");
+
+  // Liberação automática: checkout e relógio simulado além das 48h.
+  const second = await checkedInContract(empresa, freelancer, 10000);
+  await call(`/api/contracts/${second.contract.id}/checkout`, { method: "POST", token: freelancer.token });
+  const stored = db.contracts.get(second.contract.id);
+  stored.confirmDeadlineAt = new Date(Date.now() - 1000).toISOString(); // simula 48h passadas
+  const contracts = await call("/api/contracts", { token: freelancer.token });
+  const auto = contracts.data.contracts.find((c) => c.id === second.contract.id);
+  assert.equal(auto.status, "concluido");
+  assert.equal(auto.autoReleased, true);
+  assert.equal(auto.payment.releasedCents, 10000);
+  assert.equal(auto.payment.feeCapturedCents, 1000);
+  const notifAuto = await call("/api/notifications", { token: freelancer.token });
+  assert.ok(notifAuto.data.notifications.some((n) => n.title.includes("liberada automaticamente")));
+});
+
+test("contestação congela; retirar libera e aceitar estorno devolve diária + crédito; terceiro não acessa", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+  const terceiro = (await call("/api/auth/login", { method: "POST", body: { email: "outro@teste.com", password: "SenhaForte123" } })).data;
+
+  const { contract } = await checkedInContract(empresa, freelancer, 10000);
+  // Contestar antes do checkout: inválido.
+  assert.equal((await call(`/api/contracts/${contract.id}/dispute`, { method: "POST", token: empresa.token, body: { reason: "Serviço incompleto" } })).status, 409);
+  await call(`/api/contracts/${contract.id}/checkout`, { method: "POST", token: freelancer.token });
+  // Sem motivo: inválido. Terceiro: 404 sem vazar.
+  assert.equal((await call(`/api/contracts/${contract.id}/dispute`, { method: "POST", token: empresa.token, body: {} })).status, 400);
+  assert.equal((await call(`/api/contracts/${contract.id}/dispute`, { method: "POST", token: terceiro.token, body: { reason: "x".repeat(10) } })).status, 404);
+  assert.equal((await call(`/api/contracts/${contract.id}/cancel`, { method: "POST", token: terceiro.token })).status, 404);
+
+  const disputed = await call(`/api/contracts/${contract.id}/dispute`, { method: "POST", token: empresa.token, body: { reason: "Serviço incompleto, faltou testar." } });
+  assert.equal(disputed.status, 200);
+  assert.equal(disputed.data.contract.status, "em_disputa");
+  assert.equal(disputed.data.contract.payment.status, "retido_escrow_simulado"); // congelado
+
+  // Durante a disputa, confirmar direto não libera.
+  assert.equal((await call(`/api/contracts/${contract.id}/complete`, { method: "POST", token: empresa.token })).status, 409);
+  // Freelancer responde; empresa retira a contestação e libera.
+  const responded = await call(`/api/contracts/${contract.id}/dispute/respond`, { method: "POST", token: freelancer.token, body: { response: "Testei tudo, segue o relatório." } });
+  assert.equal(responded.status, 200);
+  assert.equal(responded.data.contract.dispute.response, "Testei tudo, segue o relatório.");
+  const withdrawn = await call(`/api/contracts/${contract.id}/dispute/withdraw`, { method: "POST", token: empresa.token });
+  assert.equal(withdrawn.status, 200);
+  assert.equal(withdrawn.data.contract.status, "concluido");
+  assert.equal(withdrawn.data.contract.payment.releasedCents, 10000);
+
+  // Segunda disputa: freelancer aceita o estorno.
+  const second = await checkedInContract(empresa, freelancer, 10000);
+  await call(`/api/contracts/${second.contract.id}/checkout`, { method: "POST", token: freelancer.token });
+  await call(`/api/contracts/${second.contract.id}/dispute`, { method: "POST", token: empresa.token, body: { reason: "Não foi o combinado." } });
+  const refunded = await call(`/api/contracts/${second.contract.id}/dispute/accept-refund`, { method: "POST", token: freelancer.token });
+  assert.equal(refunded.status, 200);
+  assert.equal(refunded.data.contract.status, "cancelado");
+  assert.equal(refunded.data.contract.payment.refundedCents, 10000);
+  assert.equal(refunded.data.contract.payment.creditGeneratedCents, 1000);
 });
 
 test.after(() => server.close());

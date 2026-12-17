@@ -31,9 +31,25 @@ let authRole = "freelancer";
 const money = (cents) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const initials = (name = "?") => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
-const STATUS = { aberta: "Aberta", preenchida: "Preenchida", pendente: "Pendente", aceita: "Aceita", recusada: "Recusada",
-  aguardando_checkin: "Aguardando check-in", em_execucao: "Em execução", concluido: "Concluído",
-  retido_escrow_simulado: "Retido em escrow (simulado)", liberado_simulado: "Liberado (simulado)" };
+const STATUS = { aberta: "Aberta", preenchida: "Preenchida", cancelada: "Cancelada", pendente: "Pendente", aceita: "Aceita", recusada: "Recusada",
+  aguardando_checkin: "Aguardando check-in", em_execucao: "Em execução", aguardando_confirmacao: "Aguardando confirmação (48h)",
+  em_disputa: "Em disputa — pagamento congelado", concluido: "Concluído", cancelado: "Cancelado", falta_registrada: "Falta registrada",
+  retido_escrow_simulado: "Retido em escrow (simulado)", liberado_simulado: "Liberado (simulado)", estornado_simulado: "Estornado (simulado)" };
+// Quebra diária + taxa de 10% (só da empresa) = total. Diária integral do freelancer.
+const feeOf = (dailyCents) => Math.round(dailyCents * 0.10);
+const breakdown = (dailyCents, feeCents, totalCents) =>
+  `Diária <strong>${money(dailyCents)}</strong> + taxa Meu Free (10%, só da empresa) <strong>${money(feeCents ?? feeOf(dailyCents))}</strong> = total <strong>${money(totalCents ?? dailyCents + feeOf(dailyCents))}</strong>`;
+const rulesHtml = `<div class="card"><h3>💰 Taxa, estorno e prazos — regras claras</h3>
+  <dl class="kv">
+    <dt>Taxa da plataforma</dt><dd>10% sobre a diária, paga <strong>só pela empresa</strong>. Ex.: diária de R$ 100,00 → taxa de R$ 10,00 → empresa paga R$ 110,00 e o freelancer recebe os R$ 100,00 integrais.</dd>
+    <dt>Retenção</dt><dd>Na criação da vaga, o total (diária + taxa) fica retido em escrow simulado. A taxa só é capturada quando um freelancer é aceito.</dd>
+    <dt>Vaga não preenchida</dt><dd>A empresa pode cancelar a vaga aberta e recebe <strong>estorno de 100%</strong> (diária + taxa).</dd>
+    <dt>Cancelamento antes do check-in</dt><dd>Diária estornada 100% para a empresa e a taxa vira <strong>crédito</strong> para a próxima vaga.</dd>
+    <dt>Falta do freelancer</dt><dd>Empresa registra a falta: diária estornada, taxa em crédito e a falta fica no histórico do freelancer.</dd>
+    <dt>Conclusão</dt><dd>O freelancer marca o serviço como concluído e a empresa tem <strong>48 horas</strong> para confirmar ou contestar. Sem resposta, a diária é liberada automaticamente (Pix simulado).</dd>
+    <dt>Contestação</dt><dd>Dentro das 48h, a empresa pode contestar com motivo: o pagamento fica congelado, o freelancer responde e as saídas são retirar a contestação (libera) ou o freelancer aceitar o estorno.</dd>
+  </dl>
+  <p class="muted small">Valores simulados neste protótipo — nenhum Pix real é feito. Em produção, o split diária/taxa é feito por PSP licenciado.</p></div>`;
 const statusLabel = (st) => STATUS[st] || String(st || "").replaceAll("_", " ");
 const emptyState = (icon, title, text) => `<div class="card empty"><span class="eic" aria-hidden="true">${icon}</span><h3>${title}</h3><p>${text}</p></div>`;
 const starsHtml = (n) => `<span class="rating" aria-label="${n} de 5 estrelas">${"★".repeat(n)}${"☆".repeat(5 - n)}</span>`;
@@ -69,16 +85,16 @@ function viewAuth() {
   app.innerHTML = `
   <section class="hero">
     <div>
-      <span class="badge">Pagamento retido até a entrega · Check-in por QR</span> <span class="badge teal">Novo visual · Perfil, Financeiro e Avaliações</span>
+      <span class="badge">Pagamento retido até a entrega · Check-in por QR</span> <span class="badge teal">Taxa de 10% só da empresa · diária integral do freelancer</span>
       <h1>Contrate freelancers com <span class="grad">segurança</span>, do anúncio ao pagamento.</h1>
-      <p class="muted">A empresa publica a vaga, conversa com candidatos e o valor fica retido (escrow simulado).
+      <p class="muted">A empresa publica a vaga pagando a diária + <strong>taxa de 10%</strong> (ex.: diária de R$ 100,00 + taxa de R$ 10,00 = R$ 110,00 retidos em escrow simulado) e o freelancer recebe a diária integral. Vaga não preenchida pode ser cancelada com <strong>estorno de 100%</strong>.
       Na chegada, o freelancer escaneia um <strong>QR code de uso único, válido por 5 minutos</strong>,
       vinculado ao contrato dele — isso reduz fraude de presença e de identidade.</p>
       <div class="steps" aria-label="Como funciona">
         <div class="step"><b>1</b><strong>Publique ou candidate-se</strong><br/><span class="muted small">Empresa com CNPJ; freelancer com CPF ou CNPJ.</span></div>
-        <div class="step"><b>2</b><strong>Valor retido</strong><br/><span class="muted small">Escrow simulado até a entrega do serviço.</span></div>
+        <div class="step"><b>2</b><strong>Diária + taxa retidas</strong><br/><span class="muted small">Taxa de 10% só da empresa; escrow simulado até a entrega.</span></div>
         <div class="step"><b>3</b><strong>Check-in por código</strong><br/><span class="muted small">Código MF- de uso único, válido por 5 minutos.</span></div>
-        <div class="step"><b>4</b><strong>Conclua e avalie</strong><br/><span class="muted small">Pagamento liberado (simulado) e reputação registrada.</span></div>
+        <div class="step"><b>4</b><strong>Conclua e avalie</strong><br/><span class="muted small">Empresa confirma em até 48h (ou libera automático) e os dois se avaliam.</span></div>
       </div>
       <div class="card" style="margin-top:16px">
         <h3>Segurança: o que é demonstração e o que é projeto completo</h3>
@@ -96,6 +112,7 @@ function viewAuth() {
         pagamento em escrow <strong>simulado</strong> e contas de teste — <strong>não use dados reais</strong>.
         Produção exige KYC, 2FA, Pix via PSP licenciado e LGPD.</p>`}
       </div>
+      <div style="margin-top:16px">${rulesHtml}</div>
     </div>
     <div class="card">
       <div class="seg" role="tablist">
@@ -146,8 +163,8 @@ function saveSession() { localStorage.setItem("session", JSON.stringify(session)
 
 /* ---------------- Dashboards ---------------- */
 const TABS = {
-  empresa: [["inicio", "Visão geral"], ["vagas", "Minhas vagas"], ["publicar", "Publicar vaga"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos e QR"], ["pagamentos", "Financeiro"], ["mensagens", "Mensagens"], ["notificacoes", "Notificações"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"]],
-  freelancer: [["inicio", "Visão geral"], ["vagas", "Vagas disponíveis"], ["candidaturas", "Minhas candidaturas"], ["contratos", "Contratos e check-in"], ["pagamentos", "Financeiro"], ["mensagens", "Mensagens"], ["notificacoes", "Notificações"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"]],
+  empresa: [["inicio", "Visão geral"], ["vagas", "Minhas vagas"], ["publicar", "Publicar vaga"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos e QR"], ["pagamentos", "Financeiro"], ["mensagens", "Mensagens"], ["notificacoes", "Notificações"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras e taxa"]],
+  freelancer: [["inicio", "Visão geral"], ["vagas", "Vagas disponíveis"], ["candidaturas", "Minhas candidaturas"], ["contratos", "Contratos e check-in"], ["pagamentos", "Financeiro"], ["mensagens", "Mensagens"], ["notificacoes", "Notificações"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras e taxa"]],
 };
 const BOTTOM = [["inicio", "🏠", "Início"], ["vagas", "💼", "Vagas"], ["contratos", "📷", "Contratos"], ["mensagens", "💬", "Mensagens"], ["perfil", "👤", "Perfil"]];
 async function viewDashboard() {
@@ -172,6 +189,7 @@ async function viewDashboard() {
     if (tab === "notificacoes") return panelNotificacoes(panel);
     if (tab === "avaliacoes") return panelAvaliacoes(panel);
     if (tab === "perfil") return panelPerfil(panel, role);
+    if (tab === "regras") { panel.innerHTML = `<h2>Regras e taxa</h2>${rulesHtml}`; return; }
   } catch (e) { panel.innerHTML = `<div class="card">${esc(e.message)}</div>`; }
 }
 
@@ -196,16 +214,17 @@ async function panelInicio(panel, role) {
       <button data-goto="perfil"><strong>👤 Meu perfil</strong><span>Conta, documento mascarado e reputação.</span></button>
     </div>
     <div class="card"><h3>Como funciona</h3><ol class="muted" style="line-height:1.8">
-      <li>Empresa publica a vaga e o freelancer se candidata.</li>
-      <li>Ao aceitar, o valor fica <strong>retido</strong> (escrow) — ninguém recebe antes da entrega.</li>
+      <li>Empresa publica a vaga pagando <strong>diária + taxa de 10%</strong> (só dela), retidos em escrow simulado. Vaga não preenchida: cancelar = <strong>estorno de 100%</strong>.</li>
+      <li>Freelancer se candidata; ao aceitar, a taxa é capturada e o contrato começa aguardando check-in.</li>
       <li>Na chegada, a empresa mostra o <strong>QR de check-in</strong> e o freelancer escaneia para iniciar.</li>
-      <li>Ao concluir, a empresa confirma, o pagamento é liberado (simulado) e os dois se avaliam.</li></ol></div>`;
+      <li>Freelancer marca concluído; a empresa confirma ou contesta em <strong>48h</strong> (sem resposta, libera automático). Diária integral vai ao freelancer (Pix simulado) e os dois se avaliam.</li></ol></div>
+    ${rulesHtml}`;
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });
 }
 
 async function panelVagas(panel, role) {
-  const { jobs } = await api("/api/jobs");
-  const visible = role === "empresa" ? jobs.filter((j) => j.companyId === session.user.id) : jobs;
+  const { jobs } = await api(role === "empresa" ? "/api/jobs?mine=1" : "/api/jobs");
+  const visible = jobs;
   panel.innerHTML = `
     ${role === "freelancer" ? `<div class="row" style="margin-bottom:14px"><input id="search" type="search" aria-label="Buscar vagas" placeholder="Buscar por título, categoria ou cidade…" style="flex:1" /></div>` : ""}
     <div class="grid" id="jobGrid">${visible.map((j) => jobCard(j, role)).join("") || emptyState("💼", "Nenhuma vaga por aqui ainda", role === "empresa" ? "Publique a primeira vaga na aba Publicar vaga." : "Volte em breve: novas vagas aparecem aqui.")}</div>`;
@@ -221,10 +240,18 @@ const jobCard = (j, role) => `<article class="card hover">
   <h3 style="margin-top:10px">${esc(j.title)}</h3>
   <p class="muted">${esc(j.companyName)} · ${esc(j.location)}</p>
   <p>${esc(j.description)}</p>
-  <div class="row spread"><span class="price">${money(j.budgetCents)}</span>
+  <p class="muted small">${breakdown(j.dailyCents ?? j.budgetCents, j.feeCents, j.totalCents)}${j.creditAppliedCents ? `<br/>Crédito aplicado: <strong>${money(j.creditAppliedCents)}</strong> · cobrado (simulado): <strong>${money(j.chargedCents)}</strong>` : ""}</p>
+  <div class="row spread"><span class="price">${money(j.dailyCents ?? j.budgetCents)} <span class="muted small">diária integral</span></span>
   ${role === "freelancer" ? `<span class="row"><button data-apply="${j.id}">Candidatar-se</button>
-    <button class="secondary" data-msg="${j.companyId}" data-name="${esc(j.companyName)}">Mensagem</button></span>` : ""}</div></article>`;
+    <button class="secondary" data-msg="${j.companyId}" data-name="${esc(j.companyName)}">Mensagem</button></span>` : ""}
+  ${role === "empresa" && j.status === "aberta" ? `<button class="secondary" data-cancel-job="${j.id}">Cancelar vaga (estorno de 100%)</button>` : ""}</div>
+  ${role === "empresa" && j.payment ? `<p class="muted small">Escrow (simulado): ${esc(statusLabel(j.payment.status))}${j.payment.refundedCents ? ` · estornado ${money(j.payment.refundedCents)}` : ""}</p>` : ""}</article>`;
 function bindJobButtons(panel) {
+  panel.querySelectorAll("[data-cancel-job]").forEach((b) => b.onclick = async () => {
+    if (!confirm("Cancelar esta vaga? Você recebe estorno de 100% (diária + taxa, simulado) e as candidaturas são encerradas.")) return;
+    try { await post(`/api/jobs/${b.dataset.cancelJob}/cancel`); toast("Vaga cancelada e estorno de 100% realizado (simulado)."); render(); }
+    catch (e) { toast(e.message); }
+  });
   panel.querySelectorAll("[data-apply]").forEach((b) => b.onclick = async () => {
     try { await post(`/api/jobs/${b.dataset.apply}/apply`, { message: "Olá! Tenho interesse e disponibilidade para este serviço." }); toast("Candidatura enviada!"); }
     catch (e) { toast(e.message); }
@@ -235,21 +262,35 @@ function bindJobButtons(panel) {
   });
 }
 
-function panelPublicar(panel) {
+async function panelPublicar(panel) {
+  const finance = await api("/api/finance").catch(() => null);
+  const credit = finance?.totals?.creditBalanceCents || 0;
   panel.innerHTML = `<div class="card" style="max-width:640px"><h2>Anunciar vaga</h2>
+    <p class="muted">Você paga a diária + <strong>taxa de 10%</strong> do Meu Free. O freelancer recebe a diária integral.
+    O total fica retido (escrow simulado); se a vaga não for preenchida, cancele e receba <strong>estorno de 100%</strong>.</p>
+    ${credit ? `<p class="badge teal">🎟️ Crédito disponível: ${money(credit)} — será abatido automaticamente desta vaga.</p>` : ""}
     <label for="jTitle">Título</label><input id="jTitle" placeholder="Ex.: Instalação de ar-condicionado" />
     <label for="jCategory">Categoria</label><input id="jCategory" placeholder="Ex.: Manutenção" />
     <label for="jLocation">Local</label><input id="jLocation" placeholder="Ex.: São Paulo/SP — presencial" />
-    <label for="jBudget">Valor do serviço (R$)</label><input id="jBudget" type="number" min="1" step="0.01" placeholder="500,00" />
+    <label for="jBudget">Diária do freelancer (R$)</label><input id="jBudget" type="number" min="1" step="0.01" placeholder="100,00" />
+    <p id="feeBreakdown" class="muted" aria-live="polite">Informe a diária para ver a quebra: diária + taxa de 10% = total retido.</p>
     <label for="jDesc">Descrição</label><textarea id="jDesc" placeholder="Escopo, prazo e requisitos. Lembrete: check-in por QR na chegada."></textarea>
-    <button id="publishBtn" style="margin-top:16px">Publicar vaga</button></div>`;
+    <button id="publishBtn" style="margin-top:16px">Publicar vaga e reter total (simulado)</button></div>`;
+  const updateBreakdown = () => {
+    const daily = Math.round(Number(document.getElementById("jBudget").value) * 100);
+    const el = document.getElementById("feeBreakdown");
+    if (!daily || daily <= 0) { el.textContent = "Informe a diária para ver a quebra: diária + taxa de 10% = total retido."; return; }
+    const fee = feeOf(daily), total = daily + fee, applied = Math.min(credit, total);
+    el.innerHTML = `${breakdown(daily, fee, total)}${applied ? `<br/>Crédito aplicado: <strong>${money(applied)}</strong> · você paga agora (simulado): <strong>${money(total - applied)}</strong>` : ""}`;
+  };
+  document.getElementById("jBudget").addEventListener("input", updateBreakdown);
   document.getElementById("publishBtn").onclick = async () => {
     try {
       await post("/api/jobs", {
         title: jTitle.value, category: jCategory.value, location: jLocation.value,
         description: jDesc.value, budgetCents: Math.round(Number(jBudget.value) * 100),
       });
-      toast("Vaga publicada!"); tab = "vagas"; render();
+      toast("Vaga publicada e total retido (simulado)!"); tab = "vagas"; render();
     } catch (e) { toast(e.message); }
   };
 }
@@ -278,12 +319,30 @@ async function panelContratos(panel, role) {
     <span class="badge ${c.status === "concluido" ? "ok" : "warn"}">${esc(statusLabel(c.status))}</span>
     <h3 style="margin-top:10px">${esc(c.jobTitle || "Serviço")}</h3>
     <p class="muted">${esc(c.companyName || "")} × ${esc(c.freelancerName || "")}</p>
-    <p>Pagamento: <strong>${c.payment ? money(c.payment.amountCents) : "—"}</strong>
-       <span class="muted">(${esc(statusLabel(c.payment?.status || ""))})</span></p>
+    ${c.payment ? `<p class="muted small">${breakdown(c.payment.dailyCents ?? c.payment.amountCents, c.payment.feeCents, c.payment.totalCents)}<br/>
+      Escrow (simulado): <strong>${esc(statusLabel(c.payment.status))}</strong>${c.payment.creditAppliedCents ? ` · crédito aplicado ${money(c.payment.creditAppliedCents)}` : ""}${c.payment.refundedCents ? ` · estornado ${money(c.payment.refundedCents)}` : ""}${c.payment.creditGeneratedCents ? ` · crédito gerado ${money(c.payment.creditGeneratedCents)}` : ""}${c.payment.releasedCents ? ` · diária liberada ${money(c.payment.releasedCents)}` : ""}</p>` : ""}
     ${c.checkinAt ? `<p class="muted">Check-in: ${new Date(c.checkinAt).toLocaleString("pt-BR")}</p>` : ""}
-    <div class="row">
-      ${role === "empresa" && c.status === "aguardando_checkin" ? `<button data-qr="${c.id}">Gerar QR de check-in</button>` : ""}
-      ${role === "empresa" && c.status === "em_execucao" ? `<button data-complete="${c.id}">Concluir e liberar pagamento</button>` : ""}
+    ${c.status === "aguardando_confirmacao" ? `<p class="badge warn">⏳ ${role === "empresa" ? "Confirme ou conteste" : "Empresa confirma ou contesta"} até ${new Date(c.confirmDeadlineAt).toLocaleString("pt-BR")} — sem resposta, a diária é liberada automaticamente (simulado).</p>` : ""}
+    ${c.status === "em_disputa" && c.dispute ? `<div class="msg"><strong>Contestação da empresa:</strong> ${esc(c.dispute.reason)}
+      ${c.dispute.response ? `<br/><strong>Resposta do freelancer:</strong> ${esc(c.dispute.response)}` : "<br/><span class=\"muted\">Aguardando resposta do freelancer.</span>"}
+      <br/><span class="muted small">Pagamento congelado. Saídas: empresa retira a contestação (libera a diária) ou freelancer aceita o estorno (diária volta, taxa vira crédito).</span></div>` : ""}
+    ${c.status === "cancelado" ? `<p class="muted">Cancelado antes do check-in${c.cancelReason ? `: ${esc(c.cancelReason)}` : ""}. Diária estornada e taxa em crédito (simulado).</p>` : ""}
+    ${c.status === "falta_registrada" ? `<p class="muted">Falta registrada. Diária estornada e taxa em crédito (simulado).</p>` : ""}
+    ${role === "empresa" && c.status === "aguardando_confirmacao" ? `<label for="dispute-${c.id}">Motivo da contestação (se for contestar)</label>
+      <textarea id="dispute-${c.id}" maxlength="1000" placeholder="Ex.: serviço incompleto, faltou testar os pontos de rede."></textarea>` : ""}
+    ${role === "freelancer" && c.status === "em_disputa" ? `<label for="dispute-resp-${c.id}">Sua resposta à contestação</label>
+      <textarea id="dispute-resp-${c.id}" maxlength="1000" placeholder="Explique sua versão com fatos."></textarea>` : ""}
+    <div class="row" style="margin-top:10px">
+      ${role === "empresa" && c.status === "aguardando_checkin" ? `<button data-qr="${c.id}">Gerar QR de check-in</button>
+        <button class="secondary" data-noshow="${c.id}">Registrar falta do freelancer</button>` : ""}
+      ${c.status === "aguardando_checkin" ? `<button class="secondary" data-cancel-contract="${c.id}">Cancelar contrato</button>` : ""}
+      ${role === "freelancer" && c.status === "em_execucao" ? `<button data-checkout="${c.id}">Marcar serviço como concluído</button>` : ""}
+      ${role === "empresa" && c.status === "em_execucao" ? `<button data-complete="${c.id}">Confirmar conclusão e liberar diária</button>` : ""}
+      ${role === "empresa" && c.status === "aguardando_confirmacao" ? `<button data-complete="${c.id}">Confirmar e liberar diária integral</button>
+        <button class="secondary" data-dispute="${c.id}">Contestar (congelar pagamento)</button>` : ""}
+      ${role === "empresa" && c.status === "em_disputa" ? `<button data-dispute-withdraw="${c.id}">Retirar contestação e liberar</button>` : ""}
+      ${role === "freelancer" && c.status === "em_disputa" ? `<button data-dispute-respond="${c.id}">Responder contestação</button>
+        <button class="secondary" data-dispute-refund="${c.id}">Aceitar estorno</button>` : ""}
     </div><div class="qrbox" id="qr-${c.id}"></div></article>`).join("")
     || emptyState("🤝", "Nenhum contrato ainda", role === "empresa" ? "Aceite uma candidatura para criar o primeiro contrato." : "Candidate-se a uma vaga para começar.")}</div>
     ${role === "freelancer" ? `<div class="card" style="margin-top:18px;max-width:640px"><h3>Check-in por QR code</h3>
@@ -302,10 +361,35 @@ async function panelContratos(panel, role) {
         `${qrSvg}<p class="muted">Válido por ${expiresInSeconds / 60} minutos · uso único<br/>Código para teste: <code>${esc(token)}</code></p>`;
     } catch (e) { toast(e.message); }
   });
-  panel.querySelectorAll("[data-complete]").forEach((b) => b.onclick = async () => {
-    try { await post(`/api/contracts/${b.dataset.complete}/complete`); toast("Serviço concluído e pagamento liberado (simulado)."); render(); }
-    catch (e) { toast(e.message); }
-  });
+  const contractAction = (selector, path, confirmText, successText, bodyFn) =>
+    panel.querySelectorAll(selector).forEach((b) => b.onclick = async () => {
+      if (confirmText && !confirm(confirmText)) return;
+      try {
+        const id = b.dataset[Object.keys(b.dataset)[0]];
+        await post(`/api/contracts/${id}/${path}`, bodyFn ? bodyFn(id) : {});
+        toast(successText); render();
+      } catch (e) { toast(e.message); }
+    });
+  contractAction("[data-complete]", "complete", null, "Diária integral liberada ao freelancer (Pix simulado) e taxa capturada.");
+  contractAction("[data-checkout]", "checkout", null, "Serviço marcado como concluído. A empresa tem 48h para confirmar ou contestar.");
+  contractAction("[data-cancel-contract]", "cancel",
+    "Cancelar o contrato antes do check-in? A diária é estornada 100% para a empresa e a taxa vira crédito (simulado).",
+    "Contrato cancelado: diária estornada e taxa em crédito (simulado).");
+  contractAction("[data-noshow]", "no-show",
+    "Registrar falta do freelancer? A diária é estornada, a taxa vira crédito e a falta fica no histórico dele.",
+    "Falta registrada: diária estornada e taxa em crédito (simulado).");
+  contractAction("[data-dispute]", "dispute",
+    "Contestar a conclusão? O pagamento fica congelado até retirar a contestação ou o freelancer aceitar o estorno.",
+    "Contestação aberta e pagamento congelado (simulado).",
+    (id) => ({ reason: document.getElementById(`dispute-${id}`).value }));
+  contractAction("[data-dispute-respond]", "dispute/respond", null, "Resposta enviada à empresa.",
+    (id) => ({ response: document.getElementById(`dispute-resp-${id}`).value }));
+  contractAction("[data-dispute-withdraw]", "dispute/withdraw",
+    "Retirar a contestação e liberar a diária integral ao freelancer (Pix simulado)?",
+    "Contestação retirada e diária liberada (simulado).");
+  contractAction("[data-dispute-refund]", "dispute/accept-refund",
+    "Aceitar o estorno? A diária volta para a empresa e a taxa vira crédito dela (simulado).",
+    "Estorno aceito: diária devolvida e taxa em crédito (simulado).");
   document.getElementById("checkinBtn")?.addEventListener("click", async () => {
     try {
       const r = await post("/api/checkin", { token: document.getElementById("checkinToken").value });
@@ -348,17 +432,22 @@ async function panelContratos(panel, role) {
 async function panelPagamentos(panel, role) {
   const { totals, payments } = await api("/api/finance");
   panel.innerHTML = `<h2>Financeiro <span class="badge warn">escrow simulado</span></h2>
+  <p class="muted">Taxa de 10% paga só pela empresa; o freelancer recebe a diária integral. Valores calculados dos contratos, sem dinheiro real.</p>
   <div class="stats">
-    <div class="card stat"><span class="muted">🔒 Retido em escrow</span><b>${money(totals.heldCents)}</b><span class="muted small">${totals.heldCount} pagamento(s) aguardando conclusão</span></div>
-    <div class="card stat"><span class="muted">✅ Liberado</span><b>${money(totals.releasedCents)}</b><span class="muted small">${totals.releasedCount} pagamento(s) concluído(s)</span></div>
+    <div class="card stat"><span class="muted">🔒 Retido em escrow (diária + taxa)</span><b>${money(totals.heldCents)}</b><span class="muted small">${totals.heldCount} pagamento(s) aguardando conclusão</span></div>
+    <div class="card stat"><span class="muted">✅ Diária liberada ao freelancer</span><b>${money(totals.releasedCents)}</b><span class="muted small">${totals.releasedCount} serviço(s) concluído(s) · Pix simulado</span></div>
+    <div class="card stat"><span class="muted">🏷️ Taxa capturada (10%)</span><b>${money(totals.feeCapturedCents || 0)}</b><span class="muted small">paga pela empresa, sem reduzir a diária</span></div>
+    <div class="card stat"><span class="muted">↩️ Estornado à empresa</span><b>${money(totals.refundedCents || 0)}</b><span class="muted small">${totals.refundedCount || 0} estorno(s)</span></div>
+    ${role === "empresa" ? `<div class="card stat"><span class="muted">🎟️ Crédito disponível</span><b>${money(totals.creditBalanceCents || 0)}</b><span class="muted small">abate automaticamente a próxima vaga</span></div>` : ""}
     <div class="card stat"><span class="muted">🧾 Total movimentado</span><b>${money(totals.movedCents)}</b><span class="muted small">${totals.count} registro(s) ${DEMO ? "nesta demonstração" : "neste protótipo"}</span></div>
   </div>
   <div class="grid">${payments.map((p) => `<article class="card hover">
     <span class="badge ${p.status.startsWith("liberado") ? "ok" : "warn"}">${esc(statusLabel(p.status))}</span>
     <h3 style="margin-top:10px">${esc(p.jobTitle || "Serviço")}</h3>
     <p class="muted">${role === "empresa" ? `Para: ${esc(p.freelancerName || "")}` : `De: ${esc(p.companyName || "")}`}</p>
-    <span class="price">${money(p.amountCents)}</span>
-    <p class="muted">${p.releasedAt ? `Liberado em ${new Date(p.releasedAt).toLocaleString("pt-BR")}` : "Retido até a conclusão do serviço."}</p>
+    <span class="price">${money(p.dailyCents ?? p.amountCents)} <span class="muted small">diária integral</span></span>
+    <p class="muted small">${breakdown(p.dailyCents ?? p.amountCents, p.feeCents, p.totalCents)}${p.creditAppliedCents ? `<br/>Crédito aplicado: ${money(p.creditAppliedCents)} · cobrado (simulado): ${money(p.chargedCents)}` : ""}${p.refundedCents ? `<br/>Estornado: ${money(p.refundedCents)}` : ""}${p.creditGeneratedCents ? `<br/>Crédito gerado: ${money(p.creditGeneratedCents)}` : ""}${p.feeCapturedCents ? `<br/>Taxa capturada: ${money(p.feeCapturedCents)}` : ""}</p>
+    <p class="muted">${p.releasedAt ? `Diária liberada em ${new Date(p.releasedAt).toLocaleString("pt-BR")}${p.autoReleased ? " (automática, após 48h)" : ""}` : p.refundedAt ? `Estornado em ${new Date(p.refundedAt).toLocaleString("pt-BR")}` : "Retido até a conclusão do serviço."}</p>
   </article>`).join("") || emptyState("💰", "Nenhum movimento ainda", "Quando um contrato for criado, o valor retido aparece aqui.")}</div>
   <p class="muted">Valores simulados, calculados a partir dos contratos ${DEMO ? "desta demonstração" : "deste protótipo"}. Em produção, o dinheiro fica com um PSP licenciado (Pix/cartão com split), nunca na conta da plataforma sem autorização do Banco Central.</p>`;
 }
@@ -453,16 +542,20 @@ async function panelPerfil(panel, role) {
         <dt>Candidaturas</dt><dd>${stats.applications}</dd>
         <dt>Contratos ativos</dt><dd>${stats.contractsActive}</dd>
         <dt>Serviços concluídos</dt><dd>${stats.contractsDone}</dd>
-        <dt>Retido em escrow</dt><dd>${money(stats.heldCents)} <span class="muted small">(simulado)</span></dd>
-        <dt>Liberado</dt><dd>${money(stats.releasedCents)} <span class="muted small">(simulado)</span></dd>
+        <dt>Retido em escrow</dt><dd>${money(stats.heldCents)} <span class="muted small">(diária + taxa, simulado)</span></dd>
+        <dt>Diária liberada</dt><dd>${money(stats.releasedCents)} <span class="muted small">(simulado)</span></dd>
+        ${role === "empresa" ? `<dt>Crédito disponível</dt><dd>${money(stats.creditBalanceCents || 0)} <span class="muted small">abate a próxima vaga</span></dd>` : ""}
+        ${role === "freelancer" ? `<dt>Faltas registradas</dt><dd>${stats.noShows || 0}</dd>` : ""}
       </dl>
       <div class="row"><button class="secondary" data-goto="pagamentos">Ver financeiro</button>
-      <button class="secondary" data-goto="avaliacoes">Ver avaliações</button></div></div>
+      <button class="secondary" data-goto="avaliacoes">Ver avaliações</button>
+      <button class="secondary" data-goto="regras">Regras e taxa</button></div></div>
     <div class="card"><h3>🔒 Segurança da conta</h3>
       <ul class="clean muted">
         <li>${role === "empresa" ? "Empresa somente com CNPJ" : "Freelancer com CPF ou CNPJ"} — dígitos verificadores validados no cadastro.</li>
         <li>Check-in com código MF- de uso único, válido por 5 minutos.</li>
-        <li>Pagamento retido (escrow simulado) até a conclusão.</li>
+        <li>Diária + taxa de 10% (só da empresa) retidas em escrow simulado; diária integral ao freelancer.</li>
+        <li>Vaga não preenchida: estorno de 100%. Confirmação em até 48h ou liberação automática.</li>
         <li>${DEMO ? "Nesta demo os dados ficam só neste navegador; não use dados reais." : "Dados em memória no servidor e escrow simulado; não use dados reais."}</li>
       </ul></div>
   </div>`;

@@ -17,6 +17,14 @@
   e **CORS restrito** às origens configuradas.
 - **Privacidade**: CPF/CNPJ mascarado para outros usuários; limite de tamanho de payload/mensagens.
 - **Auditoria**: registro das ações críticas (cadastro, login, vaga, aceite, QR, check-in, liberação, avaliação).
+- **Regras financeiras com transição de estado**: taxa de 10% só da empresa,
+  total retido na criação da vaga, estorno de 100% em vaga não preenchida,
+  cancelamento/falta com diária estornada e taxa em crédito, checkout com
+  confirmação em 48h e liberação automática, contestação que congela o valor.
+  Só as partes agem no contrato (terceiro recebe 404), transição inválida
+  recebe 409 e toda ação financeira simulada entra na auditoria. Nenhum lado
+  libera ou estorna unilateralmente durante uma disputa fora das saídas
+  previstas (retirar a contestação ou aceitar o estorno).
 - **Reputação com regra**: avaliações só após a conclusão do serviço, somente pelas
   partes do contrato e uma por parte (duplicada e terceiro sem vínculo são
   recusados); a média aparece no perfil. Notificações derivadas do estado são
@@ -30,8 +38,13 @@
 2. **Autenticação forte**: 2FA (TOTP), cookie httpOnly+Secure+SameSite em vez de
    `localStorage`, refresh token rotativo com revogação, bloqueio progressivo de conta.
 3. **Pagamentos regulados**: nunca movimentar dinheiro sem PSP/instituição de pagamento
-   autorizada pelo Banco Central. Usar Pix/cartão com split/escrow do PSP, webhooks com
-   assinatura verificada, `idempotency-key` em toda operação financeira e conciliação.
+   autorizada pelo Banco Central. Usar Pix/cartão com split/escrow do PSP (diária ao
+   freelancer, taxa de 10% à plataforma), webhooks com assinatura verificada,
+   `idempotency-key` em toda operação financeira e conciliação. A taxa precisa
+   cobrir custo do PSP/split e impostos sobre a taxa (nota sobre os R$ 10, não
+   sobre os R$ 110) — validar com contador/advogado, sem presumir alíquota.
+   Disputa em produção exige mediação administrativa com evidências e prazos
+   nos termos de uso; crédito precisa de ledger auditável e regra de expiração.
 4. **Banco e infraestrutura**: PostgreSQL com migrations e backups testados, Redis para
    rate-limit/nonces, HTTPS (TLS) em tudo, segredos em cofre (não em `.env` no servidor),
    WAF e proteção DDoS.

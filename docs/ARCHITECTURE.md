@@ -13,26 +13,30 @@
 | Fonte única da interface: `frontend/` gera a demo em arquivo único (`npm run build:demo`) | Demo e sistema real não divergem; cópias geradas, nunca editadas à mão | Build com bundler (Vite) mantendo a mesma fonte |
 | Notificações derivadas do estado + ids lidos por usuário | Sem fila/tabela de eventos no protótipo e sem aviso eterno | Tabela de notificações + push/e-mail transacional |
 | Avaliações só pós-conclusão, 1 por parte por contrato | Reputação sem spam nem avaliação de serviço não entregue | Moderação, janela de edição, anti-retaliação (revelação simultânea) |
+| Taxa de 10% só da empresa, total retido na criação da vaga | Diária integral atrai freelancer; retenção antecipada garante o pagamento e permite estorno de 100% em vaga não preenchida | Split do PSP (diária/freelancer, taxa/plataforma), nota e impostos só sobre a taxa |
+| Crédito da empresa em vez de capturar taxa em cancelamento | Empresa não perde a taxa sem serviço e volta a publicar; crédito abate a próxima vaga automaticamente | Ledger financeiro auditável, expiração de crédito definida em termos |
+| Checkout + confirmação em 48h com liberação automática | Freelancer não fica refém de empresa que some; contestação congela dentro do prazo | Job agendado/fila (hoje: avaliação preguiçosa), mediação admin, evidências da disputa |
 
 ## Fluxo principal
 
 ```
-Empresa publica vaga ─► Freelancer candidata ─► Empresa aceita
-                                                      │
-                                          Contrato + pagamento RETIDO (escrow)
-                                                      │
+Empresa publica vaga (diária + taxa 10% RETIDOS) ─► Freelancer candidata ─► Empresa aceita (taxa capturada)
+        │ vaga não preenchida: cancelar = estorno 100%              │ cancelar/falta: diária estornada, taxa em crédito
 Empresa gera QR (5 min, uso único) ─► Freelancer escaneia ─► Serviço EM EXECUÇÃO
                                                       │
-Empresa conclui ─► Pagamento LIBERADO ao freelancer
+Freelancer marca concluído (checkout) ─► Empresa confirma em 48h ─► Diária LIBERADA + taxa capturada
+                                      └► contesta: congelado ─► retira (libera) ou freelancer aceita estorno
+                                      └► sem resposta em 48h: liberação automática
 ```
 
 ## Modelo de dados (produção)
 
 `users(id, role, name, email unique, document unique, document_type, password_hash, verified, created_at)`
-`jobs(id, company_id FK, title, category, location, description, budget_cents, status, created_at)`
+`jobs(id, company_id FK, title, category, location, description, daily_cents, fee_cents, total_cents, credit_applied_cents, charged_cents, status, created_at, cancelled_at)`
 `applications(id, job_id FK, freelancer_id FK, message, status, unique(job_id, freelancer_id))`
-`contracts(id, job_id FK, company_id FK, freelancer_id FK, status, checkin_at, completed_at)`
-`payments(id, contract_id FK, amount_cents, status, psp_reference, idempotency_key unique, released_at)`
+`contracts(id, job_id FK, company_id FK, freelancer_id FK, status, checkin_at, checkout_at, confirm_deadline_at, completed_at, cancelled_by, dispute_reason, dispute_response)`
+`payments(id, job_id FK, contract_id FK nullable, daily_cents, fee_cents, total_cents, credit_applied_cents, charged_cents, refunded_cents, credit_generated_cents, released_cents, fee_captured_cents, status, fee_status, psp_reference, idempotency_key unique, released_at, refunded_at)`
+`credits(id, company_id FK, amount_cents, remaining_cents, source, created_at)` — ledger de créditos da empresa
 `messages(id, from_id FK, to_id FK, body, created_at, read_at)`
 `reviews(id, contract_id FK, from_id FK, to_id FK, rating 1-5, comment, created_at, unique(contract_id, from_id))`
 `read_notifications(user_id FK, notification_id, read_at, PK(user_id, notification_id))`
