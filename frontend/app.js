@@ -217,7 +217,22 @@ function validateAll(validators) {
   return !firstBad;
 }
 const statusLabel = (st) => STATUS[st] || String(st || "").replaceAll("_", " ");
-const emptyState = (icon, title, text, actionTab = "", actionLabel = "") => `<div class="card empty"><span class="eic" aria-hidden="true">${icon}</span><h3>${title}</h3><p>${text}</p>${actionTab ? `<button class="secondary" data-empty-goto="${actionTab}">${actionLabel}</button>` : ""}</div>`;
+// Ícones SVG de um mesmo conjunto (traço consistente), sem emojis na navegação.
+const ICONS = {
+  home: '<path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-6h4v6"/>',
+  briefcase: '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M9 8V6a3 3 0 0 1 3-3h0a3 3 0 0 1 3 3v2"/><path d="M3 13h18"/>',
+  doc: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M10 12h5M10 16h5"/>',
+  wallet: '<path d="M4 7a2 2 0 0 1 2-2h13v3"/><path d="M4 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6a2 2 0 0 1-2-2z"/><circle cx="16.5" cy="15" r="1" fill="currentColor" stroke="none"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M5 21c1.5-3.5 4-5 7-5s5.5 1.5 7 5"/>',
+  bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  inbox: '<path d="M4 13 6 5h12l2 8v6H4z"/><path d="M4 13h5l1.5 2h3L15 13h5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>',
+  star: '<path d="m12 4 2.3 4.8L19.5 9.5l-3.8 3.6 1 5.2L12 15.8l-4.7 2.5 1-5.2L4.5 9.5l5.2-.7z"/>',
+};
+const icon = (name, cls = "ic") =>
+  `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name] || ICONS.doc}</svg>`;
+const emptyState = (iconName, title, text, actionTab = "", actionLabel = "") => `<div class="card empty"><span class="eic" aria-hidden="true">${icon("search", "ic big")}</span><h3>${title}</h3><p>${text}</p>${actionTab ? `<button class="secondary" data-empty-goto="${actionTab}">${actionLabel}</button>` : ""}</div>`;
 const starsHtml = (n) => `<span class="rating" aria-label="${n} de 5 estrelas">${"★".repeat(n)}${"☆".repeat(5 - n)}</span>`;
 function toast(text) {
   const el = document.getElementById("toast");
@@ -366,16 +381,17 @@ const TABS = {
   empresa: [["inicio", "Início"], ["vagas", "Minhas vagas"], ["publicar", "Publicar"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos"], ["carteira", "Carteira"], ["mensagens", "Mensagens"], ["notificacoes", "Avisos"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras"]],
   freelancer: [["inicio", "Início"], ["vagas", "Vagas"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos"], ["carteira", "Carteira"], ["mensagens", "Mensagens"], ["notificacoes", "Avisos"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras"]],
 };
-const BOTTOM = [["inicio", "🏠", "Início"], ["vagas", "💼", "Vagas"], ["contratos", "📷", "Contratos"], ["carteira", "👛", "Carteira"], ["perfil", "👤", "Perfil"]];
+const BOTTOM = [["inicio", "home", "Início"], ["vagas", "briefcase", "Vagas"], ["contratos", "doc", "Contratos"], ["carteira", "wallet", "Carteira"], ["perfil", "user", "Perfil"]];
 async function viewDashboard() {
   const role = session.user.role;
-  app.innerHTML = `<div class="dashhead"><span class="avatar big" aria-hidden="true">${esc(initials(session.user.name))}</span>
-    <div><h1>${role === "empresa" ? "Empresa" : "Freelancer"}</h1>
-    <p class="muted" style="margin:4px 0 0">${esc(session.user.name)} · ${esc(session.user.documentType || "Documento")} ${esc(session.user.documentMasked || "")}</p></div></div>
+  const firstName = session.user.name.trim().split(/\s+/)[0];
+  app.innerHTML = `<div class="dashhead">
+    <div><h1>Olá, ${esc(firstName)}</h1>
+    <p class="muted">${role === "empresa" ? "Empresa" : "Freelancer"} · ${esc(session.user.documentType || "Documento")} ${esc(session.user.documentMasked || "")}</p></div></div>
     <nav class="tabs" aria-label="Seções">${TABS[role].map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}" ${tab === id ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>
     <section id="panel"><p class="muted">Carregando…</p></section>
-    <nav class="bottomnav" aria-label="Navegação principal">${BOTTOM.map(([id, icon, label]) =>
-      `<button data-tab="${id}" class="${tab === id ? "active" : ""}" ${tab === id ? 'aria-current="page"' : ""}><span class="bic" aria-hidden="true">${icon}</span>${label}</button>`).join("")}</nav>`;
+    <nav class="bottomnav" aria-label="Navegação principal">${BOTTOM.map(([id, iconName, label]) =>
+      `<button data-tab="${id}" class="${tab === id ? "active" : ""}" ${tab === id ? 'aria-current="page"' : ""}>${icon(iconName)}<span>${label}</span></button>`).join("")}</nav>`;
   app.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; render(); window.scrollTo({ top: 0 }); });
   const panel = document.getElementById("panel");
   try {
@@ -400,26 +416,37 @@ async function panelInicio(panel, role) {
     api("/api/wallet").catch(() => null),
   ]);
   const available = wallet?.balances?.availableCents || 0;
-  panel.innerHTML = `<div class="stats">
-    <div class="card stat"><span class="muted">Disponível p/ saque</span><b>${money(available)}</b></div>
-    <div class="card stat"><span class="muted">Retido (simulado)</span><b>${money(d.paymentsHeldCents)}</b></div>
-    <div class="card stat"><span class="muted">${role === "empresa" ? "Vagas abertas" : "Vagas"}</span><b>${d.openJobs}</b></div>
-    <div class="card stat"><span class="muted">Contratos ativos</span><b>${d.activeContracts}</b></div>
-    <div class="card stat"><span class="muted">Mensagens novas</span><b>${d.messages}</b></div></div>
-    ${role === "empresa" && d.pendingPayments ? `<div class="card alert"><h3>${d.pendingPayments} vaga(s) aguardando pagamento</h3>
-      <p class="muted">Ainda não estão visíveis. Pague (simulado) ou cancele sem cobrança.</p>
-      <button class="secondary" data-goto="vagas">Ver vagas</button></div>` : ""}
-    ${notif.notifications.length ? `<div class="card alert"><h3>${notif.notifications.length} aviso(s)</h3>
-      <p class="muted clamp2">${esc(notif.notifications[0].title)} — ${esc(notif.notifications[0].detail)}</p>
+  const mini = [
+    ["Retido", money(d.paymentsHeldCents)],
+    [role === "empresa" ? "Vagas abertas" : "Vagas", d.openJobs],
+    ["Contratos", d.activeContracts],
+    ["Mensagens", d.messages],
+  ];
+  panel.innerHTML = `
+    <section class="balance-card" aria-label="Saldo disponível">
+      <div><span class="muted">Disponível para saque</span>
+      <b>${money(available)}</b>
+      <span class="muted small">${role === "freelancer" ? "100% da diária liberada · simulado" : "Estornos recebidos · simulado"}</span></div>
+      <button class="secondary" data-goto="carteira">Carteira</button>
+    </section>
+    <div class="mini-stats">${mini.map(([label, value]) =>
+      `<div class="card mini-stat"><span class="muted">${label}</span><b>${value}</b></div>`).join("")}</div>
+    ${role === "empresa" && d.pendingPayments ? `<div class="card alert alert-row"><div>
+      <h3>${d.pendingPayments} ${d.pendingPayments === 1 ? "vaga aguardando" : "vagas aguardando"} pagamento</h3>
+      <p class="muted">Ainda não ${d.pendingPayments === 1 ? "está visível" : "estão visíveis"}. Pague (simulado) ou cancele sem cobrança.</p></div>
+      <button data-goto="vagas">Pagar agora</button></div>` : ""}
+    ${notif.notifications.length ? `<div class="card alert alert-row"><div>
+      <h3>${notif.notifications.length} ${notif.notifications.length === 1 ? "aviso" : "avisos"}</h3>
+      <p class="muted clamp2">${esc(notif.notifications[0].title)} — ${esc(notif.notifications[0].detail)}</p></div>
       <button class="secondary" data-goto="notificacoes">Ver avisos</button></div>` : ""}
     <div class="quick">
       ${role === "empresa"
         ? `<button data-goto="publicar"><strong>Publicar vaga</strong><span>Diária + taxa de 10%.</span></button>
            <button data-goto="candidaturas"><strong>Candidaturas</strong><span>Aceite e inicie o contrato.</span></button>`
         : `<button data-goto="vagas"><strong>Ver vagas</strong><span>Serviços abertos para você.</span></button>
-           <button data-goto="contratos"><strong>Check-in</strong><span>Código MF- na chegada.</span></button>`}
-      <button data-goto="carteira"><strong>Carteira</strong><span>Saldos, extrato e saque.</span></button>
-      <button data-goto="perfil"><strong>Perfil</strong><span>Conta e reputação.</span></button>
+           <button data-goto="candidaturas"><strong>Candidaturas</strong><span>Acompanhe suas inscrições.</span></button>`}
+      <button data-goto="mensagens"><strong>Mensagens</strong><span>${d.messages ? `${d.messages} nova(s).` : "Converse pela plataforma."}</span></button>
+      <button data-goto="notificacoes"><strong>Avisos</strong><span>${notif.notifications.length ? `${notif.notifications.length} pendente(s).` : "Tudo em dia."}</span></button>
     </div>`;
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });
 }
@@ -435,10 +462,12 @@ const jobFiltersActive = () => Boolean(jobFilters.q || jobFilters.category || jo
 async function panelVagas(panel, role) {
   if (role === "empresa") {
     const { jobs } = await api("/api/jobs?mine=1");
-    panel.innerHTML = `<p class="muted count">${jobs.length} ${jobs.length === 1 ? "vaga" : "vagas"}</p>
+    panel.innerHTML = `<div class="row spread section-head"><p class="muted count">${jobs.length} ${jobs.length === 1 ? "vaga" : "vagas"}</p>
+      <button data-goto="publicar">Publicar vaga</button></div>
       <div class="grid" id="jobGrid">${jobs.map((j) => jobCard(j, role)).join("")
-        || emptyState("💼", "Nenhuma vaga ainda", "Publique a primeira vaga.", "publicar", "Publicar vaga")}</div>`;
+        || emptyState("briefcase", "Nenhuma vaga ainda", "Publique a primeira vaga.", "publicar", "Publicar vaga")}</div>`;
     bindJobButtons(panel);
+    panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });
     return;
   }
   const f = jobFilters;
@@ -573,7 +602,7 @@ const jobCard = (j, role) => `<article class="card hover">
       <button class="secondary" data-cancel-job="${j.id}">Cancelar sem cobrança</button></div>` : ""}
     ${role === "empresa" && j.status === "aberta" ? `<div class="row actions"><button class="secondary" data-cancel-job="${j.id}">Cancelar vaga (estorno de 100%)</button></div>` : ""}
   </div>
-  ${role === "empresa" && j.status === "aguardando_pagamento" ? `<p class="muted small">🧾 Ainda não publicada: confirme o pagamento simulado de <strong>${money(j.chargedCents)}</strong> para ela ficar visível. Nada foi cobrado ainda.</p>` : ""}
+  ${role === "empresa" && j.status === "aguardando_pagamento" ? `<p class="muted small">Ainda não publicada: confirme o pagamento simulado de <strong>${money(j.chargedCents)}</strong> para ela ficar visível. Nada foi cobrado ainda.</p>` : ""}
   ${role === "empresa" && j.payment && j.status !== "aguardando_pagamento" ? `<p class="muted small">${j.payment.status === "cancelado_sem_cobranca" ? "Cancelada antes do pagamento: nenhuma cobrança foi feita." : `Escrow (simulado): ${esc(statusLabel(j.payment.status))}${j.payment.refundedCents ? ` · estornado ${money(j.payment.refundedCents)}` : ""}`}</p>` : ""}</article>`;
 function bindJobButtons(panel) {
   panel.querySelectorAll("[data-pay-job]").forEach((b) => b.onclick = async () => {
@@ -615,10 +644,12 @@ async function panelPublicar(panel) {
     <p class="muted">Freelancer recebe <strong>100% da diária</strong>. Você paga a diária + <strong>taxa de 10%</strong> (simulado) para publicar.</p>
     ${credit ? `<p class="badge teal">🎟️ Crédito disponível: ${money(credit)} — será abatido automaticamente desta vaga.</p>` : ""}
     <label for="jTitle">Título</label><input id="jTitle" placeholder="Ex.: Instalação de ar-condicionado" />
-    <label for="jCategory">Categoria</label><input id="jCategory" placeholder="Ex.: Manutenção" />
-    <label for="jLocation">Local</label><input id="jLocation" placeholder="Ex.: São Paulo/SP — presencial" />
+    <div class="form-grid">
+      <div><label for="jCategory">Categoria</label><input id="jCategory" placeholder="Ex.: Manutenção" /></div>
+      <div><label for="jLocation">Local</label><input id="jLocation" placeholder="Ex.: São Paulo/SP" /></div>
+    </div>
     <label for="jBudget">Diária do freelancer (R$)</label><input id="jBudget" inputmode="numeric" autocomplete="off" placeholder="100,00" />
-    <p id="feeBreakdown" class="muted" aria-live="polite">Informe a diária para ver a quebra: diária + taxa de 10% = total retido.</p>
+    <p id="feeBreakdown" class="summary-box" aria-live="polite">Informe a diária para ver a quebra: diária + taxa de 10% = total retido.</p>
     <label for="jDesc">Descrição</label><textarea id="jDesc" placeholder="Escopo, prazo e requisitos. Lembrete: check-in por QR na chegada."></textarea>
     <button id="publishBtn" style="margin-top:16px">Continuar para o pagamento simulado</button></div>`;
   const budgetEl = document.getElementById("jBudget");
@@ -662,7 +693,7 @@ function panelPagamento(panel, job) {
   const charged = job.chargedCents ?? total - creditApplied;
   const code = job.simulatedPixCode || job.payment?.simulatedPixCode || "SIMULADO-MEU-FREE";
   panel.innerHTML = `<div class="card paycard">
-    <span class="badge warn">🧾 Pagamento simulado — nenhum Pix real é feito ${DEMO ? "nesta demonstração" : "neste protótipo"}</span>
+    <span class="badge warn">Pagamento simulado — nenhum Pix real é feito ${DEMO ? "nesta demonstração" : "neste protótipo"}</span>
     <h2 style="margin-top:12px">Confirme o pagamento para publicar a vaga</h2>
     <p class="muted clamp2" title="${esc(job.title)}">“${esc(job.title)}” ainda <strong>não está visível</strong>. ${charged > 0 ? "Confirme para publicar." : "Crédito cobre tudo: confirme sem cobrança."}</p>
     <dl class="kv paykv">
@@ -752,17 +783,17 @@ function openRejectModal(application, trigger) {
 async function panelCandidaturas(panel, role) {
   const { applications } = await api("/api/applications");
   panel.innerHTML = `<div class="grid">${applications.map((a) => `<article class="card">
-    <span class="badge ${a.status === "aceita" ? "ok" : a.status === "recusada" ? "bad" : "warn"}">${esc(statusLabel(a.status))}</span>
+    <div class="badge-row"><span class="badge ${a.status === "aceita" ? "ok" : a.status === "recusada" ? "bad" : "warn"}">${esc(statusLabel(a.status))}</span></div>
     <h3 style="margin-top:10px">${esc(a.jobTitle || "Vaga")}</h3>
     <p class="muted">${role === "empresa" ? `Candidato: ${esc(a.freelancerName || "")}` : `Empresa: ${esc(a.companyName || "")}`}</p>
     ${a.message ? `<p>${esc(a.message)}</p>` : ""}
     ${a.status === "recusada" ? `<div class="msg reject-note"><strong>Motivo:</strong> ${esc(a.rejectReason || "Vaga preenchida por outro profissional")}
       ${a.rejectMessage ? `<br/><span class="muted">“${esc(a.rejectMessage)}”</span>` : ""}</div>` : ""}
-    ${role === "empresa" && a.status === "pendente" ? `<div class="row actions card-actions">
-      <button data-accept="${a.id}">Aceitar e reter pagamento</button>
+    ${role === "empresa" && a.status === "pendente" ? `<div class="actions-grid card-actions">
+      <button class="action-main" data-accept="${a.id}">Aceitar</button>
       <button class="secondary danger-outline" data-reject="${a.id}">Recusar</button>
       <button class="secondary" data-msg="${a.freelancerId}" data-name="${esc(a.freelancerName || "")}">Mensagem</button></div>` : ""}
-  </article>`).join("") || emptyState("📥", "Nenhuma candidatura ainda", role === "empresa" ? "Quando um freelancer se candidatar, ele aparece aqui." : "Candidate-se a uma vaga para acompanhar aqui.", role === "empresa" ? "publicar" : "vagas", role === "empresa" ? "Publicar vaga" : "Ver vagas")}</div>`;
+  </article>`).join("") || emptyState("inbox", "Nenhuma candidatura ainda", role === "empresa" ? "Quando um freelancer se candidatar, ele aparece aqui." : "Candidate-se a uma vaga para acompanhar aqui.", role === "empresa" ? "publicar" : "vagas", role === "empresa" ? "Publicar vaga" : "Ver vagas")}</div>`;
   panel.querySelectorAll("[data-accept]").forEach((b) => b.onclick = async () => {
     try { await post(`/api/applications/${b.dataset.accept}/accept`); toast("Contrato criado! A taxa foi capturada e a diária segue retida (simulado). Gere o QR em Contratos."); tab = "contratos"; render(); }
     catch (e) { toast(e.message); }
@@ -777,13 +808,13 @@ async function panelCandidaturas(panel, role) {
 async function panelContratos(panel, role) {
   const { contracts } = await api("/api/contracts");
   panel.innerHTML = `<div class="grid">${contracts.map((c) => `<article class="card" id="ctr-${c.id}">
-    <span class="badge ${c.status === "concluido" ? "ok" : "warn"}">${esc(statusLabel(c.status))}</span>${role === "freelancer" ? ` <span class="badge ok">100% da diária para você</span>` : ""}
+    <div class="badge-row"><span class="badge ${c.status === "concluido" ? "ok" : "warn"}">${esc(statusLabel(c.status))}</span>${role === "freelancer" ? `<span class="badge ok">100% da diária para você</span>` : ""}</div>
     <h3 style="margin-top:10px">${esc(c.jobTitle || "Serviço")}</h3>
     <p class="muted">${esc(c.companyName || "")} × ${esc(c.freelancerName || "")}</p>
     ${c.payment ? `<p class="muted small">${breakdown(c.payment.dailyCents ?? c.payment.amountCents, c.payment.feeCents, c.payment.totalCents)}<br/>
       Escrow (simulado): <strong>${esc(statusLabel(c.payment.status))}</strong>${c.payment.creditAppliedCents ? ` · crédito aplicado ${money(c.payment.creditAppliedCents)}` : ""}${c.payment.refundedCents ? ` · estornado ${money(c.payment.refundedCents)}` : ""}${c.payment.creditGeneratedCents ? ` · crédito gerado ${money(c.payment.creditGeneratedCents)}` : ""}${c.payment.releasedCents ? ` · diária liberada ${money(c.payment.releasedCents)}` : ""}</p>` : ""}
     ${c.checkinAt ? `<p class="muted">Check-in: ${new Date(c.checkinAt).toLocaleString("pt-BR")}</p>` : ""}
-    ${c.status === "aguardando_confirmacao" ? `<p class="badge warn">⏳ ${role === "empresa" ? "Confirme ou conteste" : "Empresa confirma ou contesta"} até ${new Date(c.confirmDeadlineAt).toLocaleString("pt-BR")} — sem resposta, a diária é liberada automaticamente (simulado).</p>` : ""}
+    ${c.status === "aguardando_confirmacao" ? `<p class="notice warn">${role === "empresa" ? "Confirme ou conteste" : "Empresa confirma ou contesta"} até <strong>${new Date(c.confirmDeadlineAt).toLocaleString("pt-BR")}</strong>. Sem resposta, a diária libera automaticamente (simulado).</p>` : ""}
     ${c.status === "em_disputa" && c.dispute ? `<div class="msg"><strong>Contestação da empresa:</strong> ${esc(c.dispute.reason)}
       ${c.dispute.response ? `<br/><strong>Resposta do freelancer:</strong> ${esc(c.dispute.response)}` : "<br/><span class=\"muted\">Aguardando resposta do freelancer.</span>"}
       <br/><span class="muted small">Pagamento congelado. Saídas: empresa retira a contestação (libera a diária) ou freelancer aceita o estorno (diária volta, taxa vira crédito).</span></div>` : ""}
@@ -793,7 +824,7 @@ async function panelContratos(panel, role) {
       <textarea id="dispute-${c.id}" maxlength="1000" placeholder="Ex.: serviço incompleto, faltou testar os pontos de rede."></textarea>` : ""}
     ${role === "freelancer" && c.status === "em_disputa" ? `<label for="dispute-resp-${c.id}">Sua resposta à contestação</label>
       <textarea id="dispute-resp-${c.id}" maxlength="1000" placeholder="Explique sua versão com fatos."></textarea>` : ""}
-    <div class="row actions card-actions">
+    <div class="actions-grid card-actions">
       ${role === "empresa" && c.status === "aguardando_checkin" ? `<button data-qr="${c.id}">Gerar QR de check-in</button>
         <button class="secondary" data-noshow="${c.id}">Registrar falta do freelancer</button>` : ""}
       ${c.status === "aguardando_checkin" ? `<button class="secondary" data-cancel-contract="${c.id}">Cancelar contrato</button>` : ""}
@@ -805,7 +836,7 @@ async function panelContratos(panel, role) {
       ${role === "freelancer" && c.status === "em_disputa" ? `<button data-dispute-respond="${c.id}">Responder contestação</button>
         <button class="secondary" data-dispute-refund="${c.id}">Aceitar estorno</button>` : ""}
     </div><div class="qrbox" id="qr-${c.id}"></div></article>`).join("")
-    || emptyState("🤝", "Nenhum contrato ainda", role === "empresa" ? "Aceite uma candidatura para criar o primeiro contrato." : "Candidate-se a uma vaga para começar.", role === "empresa" ? "candidaturas" : "vagas", role === "empresa" ? "Ver candidaturas" : "Ver vagas")}</div>
+    || emptyState("doc", "Nenhum contrato ainda", role === "empresa" ? "Aceite uma candidatura para criar o primeiro contrato." : "Candidate-se a uma vaga para começar.", role === "empresa" ? "candidaturas" : "vagas", role === "empresa" ? "Ver candidaturas" : "Ver vagas")}</div>
     ${role === "freelancer" ? `<div class="card" style="margin-top:18px;max-width:640px"><h3>Check-in por QR code</h3>
       <p class="muted">Na empresa, escaneie o QR exibido por ela. Neste protótipo web, cole o código do QR
       (ou use a câmera, se o navegador suportar leitura de código de barras).</p>
@@ -895,8 +926,8 @@ async function panelCarteira(panel, role) {
   const b = wallet.balances;
   const signed = (cents) => `${cents < 0 ? "− " : "+ "}${money(Math.abs(cents))}`;
   const cards = [
-    ["Disponível p/ saque", b.availableCents, role === "freelancer" ? "100% da diária liberada" : ""],
-    ["Retido em escrow", b.heldCents, `${b.heldCount} contrato(s)`],
+    ["Disponível", b.availableCents, role === "freelancer" ? "100% da diária liberada" : ""],
+    ["Retido", b.heldCents, `${b.heldCount} contrato(s)`],
     ...(role === "empresa" ? [
       ["Aguardando pagamento", b.pendingPaymentCents, `${b.pendingPaymentCount} vaga(s)`],
       ["Crédito p/ vagas", b.creditBalanceCents, "não sacável"],
@@ -944,7 +975,7 @@ async function panelCarteira(panel, role) {
     <p class="muted clamp1">${role === "empresa" ? `Para: ${esc(pay.freelancerName || "—")}` : `De: ${esc(pay.companyName || "—")}`}</p>
     <span class="price">${role === "freelancer" ? `Você recebe ${money(pay.dailyCents ?? pay.amountCents)}` : money(pay.dailyCents ?? pay.amountCents)} <span class="muted small">${role === "freelancer" ? "· 100% da diária" : "diária do freelancer"}</span></span>
     <p class="muted small">${breakdown(pay.dailyCents ?? pay.amountCents, pay.feeCents, pay.totalCents)}</p>
-  </article>`).join("") || emptyState("👛", "Nada por aqui ainda", "Contratos e retenções aparecem aqui.", role === "empresa" ? "publicar" : "vagas", role === "empresa" ? "Publicar vaga" : "Ver vagas")}</div>`;
+  </article>`).join("") || emptyState("wallet", "Nada por aqui ainda", "Contratos e retenções aparecem aqui.", role === "empresa" ? "publicar" : "vagas", role === "empresa" ? "Publicar vaga" : "Ver vagas")}</div>`;
   const amountEl = document.getElementById("wAmount");
   const pixEl = document.getElementById("wPix");
   const summary = document.getElementById("wSummary");
@@ -984,11 +1015,11 @@ async function panelNotificacoes(panel) {
   const { notifications } = await api("/api/notifications");
   panel.innerHTML = `<div class="row spread"><h2>Avisos</h2>
     ${notifications.length ? `<button class="secondary" id="markAllRead">Marcar todas como lidas</button>` : ""}</div>
-    ${notifications.map((n) => `<div class="notif"><span class="nic" aria-hidden="true">${n.icon}</span>
-      <div style="flex:1"><strong>${esc(n.title)}</strong><br/><span class="muted">${esc(n.detail)}</span></div>
-      <span class="row"><button class="secondary" data-open="${esc(n.id)}" data-goto="${esc(n.tab)}">Abrir</button>
-      <button class="ghost" data-read="${esc(n.id)}">Marcar como lida</button></span></div>`).join("")
-      || emptyState("🔔", "Tudo em dia", "Nenhum aviso pendente por aqui.")}`;
+    ${notifications.map((n) => `<div class="notif unread"><span class="nic" aria-hidden="true">${icon("bell")}</span>
+      <div class="notif-main"><strong>${esc(n.title)}</strong><span class="muted clamp2">${esc(n.detail)}</span></div>
+      <span class="notif-actions"><button class="secondary" data-open="${esc(n.id)}" data-goto="${esc(n.tab)}">Abrir</button>
+      <button class="ghost" data-read="${esc(n.id)}">Marcar lida</button></span></div>`).join("")
+      || emptyState("bell", "Tudo em dia", "Nenhum aviso pendente por aqui.")}`;
   const markRead = async (ids) => { try { await post("/api/notifications/read", { ids }); } catch { /* aviso some na próxima leitura */ } };
   panel.querySelectorAll("[data-open]").forEach((b) => b.onclick = async () => {
     await markRead([b.dataset.open]); tab = b.dataset.goto; render(); window.scrollTo({ top: 0 });
@@ -1024,7 +1055,7 @@ async function panelAvaliacoes(panel) {
       <h3 style="margin-top:8px">${esc(r.jobTitle || "Serviço")}</h3>
       <p>${esc(r.comment || "Sem comentário.")}</p>
       <p class="muted small">De ${esc(r.fromName || "")} · ${new Date(r.createdAt).toLocaleDateString("pt-BR")}</p></article>`).join("")
-      || emptyState("⭐", "Nenhuma avaliação recebida", "Conclua um serviço para começar sua reputação.")}</div>
+      || emptyState("star", "Nenhuma avaliação recebida", "Conclua um serviço para começar sua reputação.")}</div>
     ${given.length ? `<h3 style="margin:24px 0 12px">Feitas por você</h3>
     <div class="grid">${given.map((r) => `<article class="card">${starsHtml(r.rating)}
       <h3 style="margin-top:8px">${esc(r.jobTitle || "Serviço")}</h3>
@@ -1063,20 +1094,24 @@ async function panelPerfil(panel, role) {
         <dt>Conta</dt><dd>${user.email.endsWith("@demo.com") ? "Demonstração" : DEMO ? "Criada nesta demo (dados só neste navegador)" : "Criada neste protótipo (dados em memória no servidor)"}</dd>
       </dl>
       <p class="muted small">O documento completo nunca é exibido para outros usuários. Em produção: KYC, verificação de e-mail/telefone e 2FA.</p></div>
-    <div class="card"><h3>Sua atividade ${DEMO ? "nesta demonstração" : "neste protótipo"}</h3>
+    <div class="card"><h3>Sua atividade</h3>
+      <div class="mini-stats profile-stats">
+        <div class="mini-stat flat"><span class="muted">${role === "empresa" ? "Vagas" : "Vagas abertas"}</span><b>${stats.jobs}</b></div>
+        <div class="mini-stat flat"><span class="muted">Candidaturas</span><b>${stats.applications}</b></div>
+        <div class="mini-stat flat"><span class="muted">Contratos</span><b>${stats.contractsActive}</b></div>
+        <div class="mini-stat flat"><span class="muted">Concluídos</span><b>${stats.contractsDone}</b></div>
+      </div>
       <dl class="kv">
-        <dt>${role === "empresa" ? "Vagas publicadas" : "Vagas abertas"}</dt><dd>${stats.jobs}</dd>
-        <dt>Candidaturas</dt><dd>${stats.applications}</dd>
-        <dt>Contratos ativos</dt><dd>${stats.contractsActive}</dd>
-        <dt>Serviços concluídos</dt><dd>${stats.contractsDone}</dd>
-        <dt>Retido em escrow</dt><dd>${money(stats.heldCents)} <span class="muted small">(diária + taxa, simulado)</span></dd>
+        <dt>Retido</dt><dd>${money(stats.heldCents)} <span class="muted small">(simulado)</span></dd>
         <dt>Diária liberada</dt><dd>${money(stats.releasedCents)} <span class="muted small">(simulado)</span></dd>
-        ${role === "empresa" ? `<dt>Crédito disponível</dt><dd>${money(stats.creditBalanceCents || 0)} <span class="muted small">abate a próxima vaga</span></dd>` : ""}
-        ${role === "freelancer" ? `<dt>Faltas registradas</dt><dd>${stats.noShows || 0}</dd>` : ""}
-      </dl>
-      <div class="row"><button class="secondary" data-goto="carteira">Carteira</button>
-      <button class="secondary" data-goto="avaliacoes">Ver avaliações</button>
-      <button class="secondary" data-goto="regras">Regras</button></div></div>
+        ${role === "empresa" ? `<dt>Crédito</dt><dd>${money(stats.creditBalanceCents || 0)} <span class="muted small">abate a próxima vaga</span></dd>` : ""}
+        ${role === "freelancer" ? `<dt>Faltas</dt><dd>${stats.noShows || 0}</dd>` : ""}
+      </dl></div>
+    <div class="card"><h3>Atalhos</h3>
+      <nav class="shortcut-list" aria-label="Todas as áreas">
+        ${TABS[role].filter(([id]) => id !== "perfil").map(([id, label]) =>
+          `<button data-goto="${id}"><span>${label}</span><span aria-hidden="true">›</span></button>`).join("")}
+      </nav></div>
     <div class="card"><h3>Segurança</h3>
       <ul class="clean muted">
         <li>${role === "empresa" ? "Empresa só com CNPJ" : "Freelancer com CPF ou CNPJ"}.</li>
@@ -1093,16 +1128,21 @@ async function panelMensagens(panel) {
   if (unreadIds.size) await post("/api/messages/read").catch(() => {});
   const targetRaw = readStored("msgTo");
   const target = targetRaw && typeof targetRaw.id === "string" && typeof targetRaw.name === "string" ? targetRaw : null;
-  panel.innerHTML = `<div class="card" style="max-width:760px"><h2>Mensagens${unreadIds.size ? ` <span class="badge">${unreadIds.size} nova(s)</span>` : ""}</h2>
-    ${messages.map((m) => `<div class="msg ${m.fromId === session.user.id ? "mine" : ""}"><strong>${m.fromId === session.user.id ? "Você" : esc(m.fromName || "")}</strong>${unreadIds.has(m.id) ? ` <span class="badge teal">nova</span>` : ""}
-      <span class="muted">· ${new Date(m.createdAt).toLocaleString("pt-BR")}</span><br/>${esc(m.body)}
-      ${m.fromId !== session.user.id ? `<br/><button class="ghost" data-reply="${m.fromId}" data-name="${esc(m.fromName || "")}">Responder</button>` : ""}</div>`).join("")
-      || emptyState("💬", "Nenhuma mensagem ainda", "Abra uma vaga ou candidatura e toque em Mensagem.")}
-    <hr style="border:0;border-top:1px solid var(--border);margin:18px 0" />
-    <label for="msgBody">Enviar para ${target ? esc(target.name) : "…"}</label>
-    <textarea id="msgBody" placeholder="Escreva sua mensagem (evite compartilhar dados pessoais fora da plataforma)"></textarea>
-    <button id="sendMsg" style="margin-top:12px" ${target ? "" : "disabled"}>Enviar mensagem</button>
-    ${target ? "" : `<p class="muted">Abra uma vaga ou candidatura e toque em “Mensagem” para escolher o destinatário.</p>`}</div>`;
+  panel.innerHTML = `<div class="card chat-card"><h2>Mensagens${unreadIds.size ? ` <span class="badge">${unreadIds.size} nova(s)</span>` : ""}</h2>
+    <div class="chat-list">
+    ${messages.map((m) => `<div class="bubble ${m.fromId === session.user.id ? "mine" : ""}">
+      <span class="bubble-meta"><strong>${m.fromId === session.user.id ? "Você" : esc(m.fromName || "")}</strong>${unreadIds.has(m.id) ? ` <span class="badge teal">nova</span>` : ""}
+      <span class="muted">· ${new Date(m.createdAt).toLocaleString("pt-BR")}</span></span>
+      <span class="bubble-body">${esc(m.body)}</span>
+      ${m.fromId !== session.user.id ? `<button class="ghost bubble-reply" data-reply="${m.fromId}" data-name="${esc(m.fromName || "")}">Responder</button>` : ""}</div>`).join("")
+      || emptyState("chat", "Nenhuma mensagem ainda", "Abra uma vaga ou candidatura e toque em Mensagem.")}
+    </div>
+    <div class="composer">
+      <label for="msgBody">Enviar para ${target ? esc(target.name) : "…"}</label>
+      <textarea id="msgBody" placeholder="Escreva sua mensagem"></textarea>
+      <button id="sendMsg" ${target ? "" : "disabled"}>Enviar mensagem</button>
+      ${target ? "" : `<p class="muted small">Toque em “Mensagem” numa vaga ou candidatura para escolher o destinatário.</p>`}
+    </div></div>`;
   panel.querySelectorAll("[data-reply]").forEach((b) => b.onclick = () => {
     localStorage.setItem("msgTo", JSON.stringify({ id: b.dataset.reply, name: b.dataset.name })); render();
   });
