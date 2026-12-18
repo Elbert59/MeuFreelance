@@ -267,6 +267,24 @@ Política implementada em paridade (backend, frontend separado e demo):
 - Testes: **31/31** (2 novos: foto com RBAC/validação e reputação/verificado
   sem vazar documento) + smoke do mock e dos servidores reais.
 
+## Prévia de compartilhamento e favicon (2026-12-18)
+
+- **Imagem de compartilhamento** `og-meu-free.png` (1200×630, na raiz — é o
+  que o GitHub Pages serve) ligada no `<head>` canônico
+  (`frontend/index.html`, propagada à demo pelo `build:demo`):
+  `og:image` com URL absoluta + tipo/dimensões/alt e Twitter Card
+  `summary_large_image`. Ao colar o link no WhatsApp/redes, a prévia passa a
+  mostrar a imagem com o destaque "Freelancer recebe 100% da diária" e o selo
+  "Demonstração". Prévias já cacheadas pelos apps podem demorar a atualizar.
+- **Favicon "MF"** em arquivo (`favicon.svg` + `favicon.png` 180×180 como
+  fallback/`apple-touch-icon`), na raiz e em `frontend/` para resolver tanto
+  na demo do Pages quanto no frontend separado; substitui o antigo ícone em
+  data URI. O servidor de desenvolvimento passou a servir `.svg`/`.png` com o
+  tipo correto.
+- Nenhuma regra de negócio, taxa ou fluxo financeiro mudou.
+- Testes: **31/31** + smoke do servidor do frontend (página, favicon SVG/PNG
+  e demo respondendo 200) e paridade da demo conferida por md5.
+
 ## Como rodar o projeto completo
 
 Pré-requisito: Node.js 20+.
@@ -317,6 +335,8 @@ npm run build:demo  # regenera a demo em arquivo único a partir de frontend/ (f
 ```
 meu-free/
 ├── index.html           # demo em arquivo único (raiz) — GERADO, é o que o GitHub Pages serve
+├── og-meu-free.png      # imagem de compartilhamento 1200×630 (og:image/Twitter Card)
+├── favicon.svg/.png     # favicon "MF" da demo do Pages (cópias em frontend/ p/ o frontend separado)
 ├── scripts/
 │   └── build-demo.mjs   # gera a demo a partir da fonte única em frontend/
 ├── frontend/            # SPA (HTML/CSS/JS) + servidor estático de dev — FONTE ÚNICA da interface

@@ -5,7 +5,7 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
-const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" };
+const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png" };
 const port = Number(process.env.FRONTEND_PORT || 5173);
 http.createServer(async (req, res) => {
   const name = req.url === "/" ? "index.html" : req.url.slice(1).split("?")[0];
