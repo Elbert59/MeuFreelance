@@ -33,12 +33,12 @@ function seed() {
   const empresa = {
     id: "usr_empresa_demo", role: "empresa", name: "Empresa Demo Ltda",
     email: "empresa@demo.com", document: "11222333000181", documentType: "CNPJ",
-    passwordHash: hashPassword("Demo@12345"), verified: true, createdAt: new Date().toISOString(),
+    passwordHash: hashPassword("Demo@12345"), verified: true, photoDataUrl: null, createdAt: new Date().toISOString(),
   };
   const freelancer = {
     id: "usr_freelancer_demo", role: "freelancer", name: "Freelancer Demo",
     email: "freelancer@demo.com", document: "52998224725", documentType: "CPF",
-    passwordHash: hashPassword("Demo@12345"), verified: true, createdAt: new Date().toISOString(),
+    passwordHash: hashPassword("Demo@12345"), verified: true, photoDataUrl: null, createdAt: new Date().toISOString(),
   };
   db.users.set(empresa.id, empresa);
   db.users.set(freelancer.id, freelancer);

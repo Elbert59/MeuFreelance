@@ -65,6 +65,34 @@ export function pixKeyType(input) {
   if (/^[1-9][0-9]9[0-9]{8}$/.test(phone) || /^[1-9][0-9][2-5][0-9]{7}$/.test(phone)) return "telefone";
   return null;
 }
+/**
+ * Foto de perfil (data URL). O cliente redimensiona para ~256px antes de
+ * enviar; aqui o servidor é a autoridade: só JPEG/PNG/WebP, base64 válido,
+ * tamanho decodificado limitado e assinatura (magic bytes) conferindo com o
+ * mime declarado — extensão/mime forjados são recusados. Produção: storage de
+ * objetos + antivírus + reencode no servidor, nunca data URL no banco.
+ */
+export const MAX_PHOTO_BYTES = 200 * 1024;
+export function validatePhotoDataUrl(value) {
+  if (value === null) return { ok: true, photoDataUrl: null };
+  if (typeof value !== "string") return { ok: false, error: "Foto inválida." };
+  const match = value.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
+  if (!match) return { ok: false, error: "Use uma imagem JPG, PNG ou WebP." };
+  const [, type, base64] = match;
+  if (base64.length % 4 !== 0) return { ok: false, error: "Foto inválida." };
+  let bytes;
+  try { bytes = Buffer.from(base64, "base64"); } catch { return { ok: false, error: "Foto inválida." }; }
+  if (!bytes.length) return { ok: false, error: "Foto vazia." };
+  if (bytes.length > MAX_PHOTO_BYTES)
+    return { ok: false, error: "Foto muito grande. Envie uma imagem menor." };
+  const signatureOk =
+    (type === "jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) ||
+    (type === "png" && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) ||
+    (type === "webp" && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP");
+  if (!signatureOk) return { ok: false, error: "O arquivo não é uma imagem JPG, PNG ou WebP válida." };
+  return { ok: true, photoDataUrl: value };
+}
+
 export const maskPixKey = (key) => {
   const raw = String(key || "").trim();
   if (raw.includes("@")) { const [a, b] = raw.split("@"); return `${a.slice(0, 2)}***@${b}`; }

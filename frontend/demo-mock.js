@@ -22,8 +22,8 @@
     const chk=(l)=>{let s=0,w=l-7;for(let i=0;i<l;i++){s+=+c[i]*w--;if(w<2)w=9}const r=s%11;return (r<2?0:11-r)===+c[l]};return chk(12)&&chk(13)}
 
   function seed() {
-    const empresa = { id: "usr_empresa_demo", role: "empresa", name: "Empresa Demo Ltda", email: "empresa@demo.com", password: "Demo@12345", document: "11222333000181", documentType: "CNPJ" };
-    const freelancer = { id: "usr_freelancer_demo", role: "freelancer", name: "Freelancer Demo", email: "freelancer@demo.com", password: "Demo@12345", document: "52998224725", documentType: "CPF" };
+    const empresa = { id: "usr_empresa_demo", role: "empresa", name: "Empresa Demo Ltda", email: "empresa@demo.com", password: "Demo@12345", document: "11222333000181", documentType: "CNPJ", verified: true, photoDataUrl: null };
+    const freelancer = { id: "usr_freelancer_demo", role: "freelancer", name: "Freelancer Demo", email: "freelancer@demo.com", password: "Demo@12345", document: "52998224725", documentType: "CPF", verified: true, photoDataUrl: null };
     // Variedade para busca/filtros testáveis (espelha o seed do backend).
     const seedJobs = [
       { title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, daysAgo: 0, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada." },
@@ -121,16 +121,58 @@
     if (a.rejectedAt === undefined) a.rejectedAt = null;
   } });
   // Mensagens antigas (sem flag de leitura) contam como lidas, para não gerar aviso eterno.
+  // Migração foto/reputação: usuários antigos ganham os campos novos sem
+  // apagar nada. Só as contas demo nascem verificadas (como no backend);
+  // cadastro novo continua não verificado até um KYC real existir.
+  db.users.forEach((u) => { if (u) {
+    if (u.photoDataUrl === undefined) u.photoDataUrl = null;
+    if (u.verified === undefined)
+      u.verified = u.id === "usr_empresa_demo" || u.id === "usr_freelancer_demo";
+  } });
   db.messages.forEach((m) => { if (m && m.readAt === undefined) m.readAt = m.createdAt || new Date().toISOString(); });
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
   save();
 
-  const pub = (u) => u && ({ id: u.id, role: u.role, name: u.name, email: u.email, documentType: u.documentType, documentMasked: "***" + u.document.slice(-4) });
+  const pub = (u) => u && ({ id: u.id, role: u.role, name: u.name, email: u.email, documentType: u.documentType,
+    documentMasked: "***" + u.document.slice(-4), verified: u.verified === true, photoDataUrl: u.photoDataUrl || null });
   const userById = (id) => db.users.find((u) => u.id === id);
-  const jobView = (j) => ({ ...j, companyName: userById(j.companyId)?.name || "Empresa" });
+  // Reputação pública compacta (espelha o backend, sem documento/e-mail).
+  const ratingSummary = (userId) => {
+    const received = db.reviews.filter((r) => r.toId === userId);
+    return { ratingCount: received.length,
+      ratingAvg: received.length ? Math.round((received.reduce((x, r) => x + r.rating, 0) / received.length) * 10) / 10 : null };
+  };
+  const partyView = (prefix, userId) => {
+    const u = userById(userId); const rating = ratingSummary(userId);
+    return { [prefix + "Name"]: u?.name || null, [prefix + "Verified"]: u?.verified === true,
+      [prefix + "PhotoUrl"]: u?.photoDataUrl || null,
+      [prefix + "RatingAvg"]: rating.ratingAvg, [prefix + "RatingCount"]: rating.ratingCount };
+  };
+  const jobView = (j) => ({ ...j, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId) });
   const contractView = (c) => ({ ...c, jobTitle: db.jobs.find((j) => j.id === c.jobId)?.title,
-    companyName: userById(c.companyId)?.name, freelancerName: userById(c.freelancerId)?.name,
+    ...partyView("company", c.companyId), ...partyView("freelancer", c.freelancerId),
     payment: db.payments.find((p) => p.contractId === c.id) || null });
+  // Foto de perfil: mesma validação do backend (mime, base64, tamanho e
+  // assinatura). Na demo fica no localStorage deste navegador.
+  function validatePhotoDataUrl(value) {
+    if (value === null) return { ok: true, photoDataUrl: null };
+    if (typeof value !== "string") return { ok: false, error: "Foto inválida." };
+    const match = value.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
+    if (!match) return { ok: false, error: "Use uma imagem JPG, PNG ou WebP." };
+    const type = match[1], base64 = match[2];
+    if (base64.length % 4 !== 0) return { ok: false, error: "Foto inválida." };
+    let binary;
+    try { binary = atob(base64); } catch (e) { return { ok: false, error: "Foto inválida." }; }
+    if (!binary.length) return { ok: false, error: "Foto vazia." };
+    if (binary.length > 200 * 1024) return { ok: false, error: "Foto muito grande. Envie uma imagem menor." };
+    const byte = (i) => binary.charCodeAt(i);
+    const signatureOk =
+      (type === "jpeg" && byte(0) === 0xff && byte(1) === 0xd8 && byte(2) === 0xff) ||
+      (type === "png" && byte(0) === 0x89 && byte(1) === 0x50 && byte(2) === 0x4e && byte(3) === 0x47) ||
+      (type === "webp" && binary.slice(0, 4) === "RIFF" && binary.slice(8, 12) === "WEBP");
+    if (!signatureOk) return { ok: false, error: "O arquivo não é uma imagem JPG, PNG ou WebP válida." };
+    return { ok: true, photoDataUrl: value };
+  }
   const reply = (status, data) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(data) });
   const err = (status, error) => reply(status, { error });
 
@@ -334,7 +376,7 @@
       else return err(400, "Freelancer deve informar um CPF ou CNPJ válido.");
       if (db.users.some((x) => x.email === email.trim().toLowerCase())) return err(409, "E-mail já cadastrado.");
       if (db.users.some((x) => x.document === digits(document))) return err(409, "Documento já cadastrado.");
-      const user = { id: uid("usr"), role, name: name.trim(), email: email.trim().toLowerCase(), password, document: digits(document), documentType: type };
+      const user = { id: uid("usr"), role, name: name.trim(), email: email.trim().toLowerCase(), password, document: digits(document), documentType: type, verified: false, photoDataUrl: null };
       db.users.push(user); save();
       return reply(201, { token: user.id, user: pub(user) });
     }
@@ -455,7 +497,8 @@
     }
     if (path === "applications") return reply(200, { applications: db.applications
       .filter((a) => me.role === "empresa" ? a.companyId === me.id : a.freelancerId === me.id)
-      .map((a) => ({ ...a, jobTitle: db.jobs.find((j) => j.id === a.jobId)?.title, freelancerName: userById(a.freelancerId)?.name, companyName: userById(a.companyId)?.name })) });
+      .map((a) => ({ ...a, jobTitle: db.jobs.find((j) => j.id === a.jobId)?.title,
+        ...partyView("freelancer", a.freelancerId), ...partyView("company", a.companyId) })) });
     if ((m = path.match(/^applications\/([^/]+)\/accept$/)) && method === "POST") {
       const app = db.applications.find((a) => a.id === m[1]);
       if (!app || app.companyId !== me.id) return err(404, "Candidatura não encontrada.");
@@ -499,7 +542,7 @@
       rejectApplication(app, "recusada_empresa", reason || DEFAULT_REJECT_REASON, message || null);
       save();
       return reply(200, { application: { ...app, jobTitle: db.jobs.find((j) => j.id === app.jobId)?.title,
-        freelancerName: userById(app.freelancerId)?.name, companyName: userById(app.companyId)?.name } });
+        ...partyView("freelancer", app.freelancerId), ...partyView("company", app.companyId) } });
     }
     if (path === "contracts") return reply(200, { contracts: db.contracts.filter((c) => c.companyId === me.id || c.freelancerId === me.id).map(contractView) });
     if ((m = path.match(/^contracts\/([^/]+)\/checkin-token$/)) && method === "POST") {
@@ -629,6 +672,13 @@
       db.withdrawals.push(withdrawal); save();
       return reply(201, { withdrawal, wallet: walletView(me) });
     }
+    if (path === "profile/photo" && method === "POST") {
+      // Só o dono altera a própria foto; validação igual à do backend.
+      const photo = validatePhotoDataUrl(body.photoDataUrl ?? null);
+      if (!photo.ok) return err(400, photo.error);
+      me.photoDataUrl = photo.photoDataUrl; save();
+      return reply(200, { user: pub(me) });
+    }
     if (path === "profile") {
       const mine = (c) => c.companyId === me.id || c.freelancerId === me.id;
       const received = db.reviews.filter((r) => r.toId === me.id);
@@ -646,7 +696,7 @@
       } });
     }
     if (path === "reviews" && method === "GET") {
-      const view = (r) => ({ ...r, fromName: userById(r.fromId)?.name, toName: userById(r.toId)?.name,
+      const view = (r) => ({ ...r, fromName: userById(r.fromId)?.name, fromPhotoUrl: userById(r.fromId)?.photoDataUrl || null, toName: userById(r.toId)?.name,
         jobTitle: db.jobs.find((j) => j.id === db.contracts.find((c) => c.id === r.contractId)?.jobId)?.title });
       const pending = db.contracts
         .filter((c) => (c.companyId === me.id || c.freelancerId === me.id) && c.status === "concluido"
@@ -768,7 +818,7 @@
     }
     if (path === "messages" && method === "GET") return reply(200, { messages: db.messages
       .filter((x) => x.fromId === me.id || x.toId === me.id)
-      .map((x) => ({ ...x, fromName: userById(x.fromId)?.name, toName: userById(x.toId)?.name })) });
+      .map((x) => ({ ...x, fromName: userById(x.fromId)?.name, fromPhotoUrl: userById(x.fromId)?.photoDataUrl || null, toName: userById(x.toId)?.name })) });
     if (path === "messages" && method === "POST") {
       const to = userById(body.toUserId);
       if (!to || to.id === me.id || to.role === me.role) return err(400, "Destinatário inválido.");
@@ -776,7 +826,7 @@
       if (!text) return err(400, "Mensagem vazia.");
       const msg = { id: uid("msg"), fromId: me.id, toId: to.id, body: text, createdAt: new Date().toISOString(), readAt: null };
       db.messages.push(msg); save();
-      return reply(201, { message: msg });
+      return reply(201, { message: { ...msg, fromName: me.name, fromPhotoUrl: me.photoDataUrl || null, toName: to.name } });
     }
     return err(404, "Rota não encontrada.");
   };

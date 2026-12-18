@@ -229,10 +229,39 @@ const ICONS = {
   inbox: '<path d="M4 13 6 5h12l2 8v6H4z"/><path d="M4 13h5l1.5 2h3L15 13h5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>',
   star: '<path d="m12 4 2.3 4.8L19.5 9.5l-3.8 3.6 1 5.2L12 15.8l-4.7 2.5 1-5.2L4.5 9.5l5.2-.7z"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5l3 2"/>',
 };
 const icon = (name, cls = "ic") =>
   `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name] || ICONS.doc}</svg>`;
-const emptyState = (iconName, title, text, actionTab = "", actionLabel = "") => `<div class="card empty"><span class="eic" aria-hidden="true">${icon("search", "ic big")}</span><h3>${title}</h3><p>${text}</p>${actionTab ? `<button class="secondary" data-empty-goto="${actionTab}">${actionLabel}</button>` : ""}</div>`;
+// Ilustração de estado vazio: mesmo traço dos ícones, sem imagem externa.
+const emptyArt = (iconName) => `<svg class="empty-art" viewBox="0 0 120 84" fill="none" aria-hidden="true" focusable="false">
+  <rect x="14" y="12" width="92" height="60" rx="14" fill="#eef3ff" stroke="#cfddff" stroke-width="1.8"/>
+  <circle cx="60" cy="38" r="17" fill="#fff" stroke="#cfddff" stroke-width="1.8"/>
+  <g transform="translate(48 26)" stroke="#2456e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[iconName] || ICONS.doc}</g>
+  <path d="M38 64h44" stroke="#cfddff" stroke-width="4" stroke-linecap="round"/></svg>`;
+const emptyState = (iconName, title, text, actionTab = "", actionLabel = "") => `<div class="card empty">${emptyArt(iconName)}<h3>${title}</h3><p>${text}</p>${actionTab ? `<button class="secondary" data-empty-goto="${actionTab}">${actionLabel}</button>` : ""}</div>`;
+// Avatar com foto (data URL validada) ou iniciais como fallback.
+const safePhoto = (url) => typeof url === "string"
+  && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(url) ? url : null;
+const avatarHtml = (name, photoUrl, cls = "") => {
+  const photo = safePhoto(photoUrl);
+  return photo
+    ? `<span class="avatar has-photo ${cls}" aria-hidden="true"><img src="${photo}" alt="" /></span>`
+    : `<span class="avatar ${cls}" aria-hidden="true">${esc(initials(name))}</span>`;
+};
+// Selo de verificado só com dado real do estado; nota real ou "Sem avaliações".
+const verifiedBadge = (verified) => verified
+  ? `<span class="verified" title="Documento verificado na plataforma">${icon("check", "ic tiny")}Verificado</span>` : "";
+const ratingText = (avg, count) => count
+  ? `<span class="rating-inline" aria-label="Nota ${String(avg).replace(".", ",")} de 5, ${count} avaliações">★ ${String(avg).replace(".", ",")} <span class="muted">(${count})</span></span>`
+  : `<span class="muted">Sem avaliações</span>`;
+// Linha compacta da outra parte: foto/iniciais + nome + verificado + reputação.
+const partyLine = (name, photoUrl, verified, ratingAvg, ratingCount, extra = "") => `<div class="party">
+  ${avatarHtml(name, photoUrl, "small")}
+  <span class="party-main"><strong class="clamp1" title="${esc(name || "")}">${esc(name || "")}</strong>
+  <span class="party-meta">${verifiedBadge(verified)}${ratingText(ratingAvg, ratingCount)}${extra ? `<span class="muted clamp1">${extra}</span>` : ""}</span></span></div>`;
 const starsHtml = (n) => `<span class="rating" aria-label="${n} de 5 estrelas">${"★".repeat(n)}${"☆".repeat(5 - n)}</span>`;
 function toast(text) {
   const el = document.getElementById("toast");
@@ -252,12 +281,12 @@ const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(bo
 
 function renderNav() {
   topNav.innerHTML = session
-    ? `<span class="navwho"><span class="avatar" aria-hidden="true">${esc(initials(session.user.name))}</span>
+    ? `<span class="navwho">${avatarHtml(session.user.name, session.user.photoDataUrl)}
        <span class="who"><strong>${esc(session.user.name)}</strong><br/><span class="muted small">${session.user.role === "empresa" ? "Empresa" : "Freelancer"}</span></span></span>
        <button class="ghost" id="logoutBtn">Sair</button>`
     : `<span class="badge teal">${DEMO ? "Demonstração" : "Protótipo · escrow simulado"}</span>`;
   document.getElementById("logoutBtn")?.addEventListener("click", () => {
-    stopCamera(); session = null; localStorage.removeItem("session"); localStorage.removeItem("msgTo"); tab = "inicio"; render();
+    stopCamera(); session = null; navCounts = { mensagens: 0, notificacoes: 0 }; localStorage.removeItem("session"); localStorage.removeItem("msgTo"); tab = "inicio"; render();
   });
 }
 
@@ -381,18 +410,55 @@ const TABS = {
   empresa: [["inicio", "Início"], ["vagas", "Minhas vagas"], ["publicar", "Publicar"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos"], ["carteira", "Carteira"], ["mensagens", "Mensagens"], ["notificacoes", "Avisos"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras"]],
   freelancer: [["inicio", "Início"], ["vagas", "Vagas"], ["candidaturas", "Candidaturas"], ["contratos", "Contratos"], ["carteira", "Carteira"], ["mensagens", "Mensagens"], ["notificacoes", "Avisos"], ["avaliacoes", "Avaliações"], ["perfil", "Perfil"], ["regras", "Regras"]],
 };
-const BOTTOM = [["inicio", "home", "Início"], ["vagas", "briefcase", "Vagas"], ["contratos", "doc", "Contratos"], ["carteira", "wallet", "Carteira"], ["perfil", "user", "Perfil"]];
+const BOTTOM = [["inicio", "home", "Início"], ["vagas", "briefcase", "Vagas"], ["contratos", "doc", "Contratos"],
+  ["mensagens", "chat", "Mensagens"], ["notificacoes", "bell", "Avisos"], ["perfil", "user", "Perfil"]];
+// Contadores de não lidas (mensagens/avisos) na navegação. Buscados sem travar
+// a tela; atualizam a cada render (ler mensagens/avisos re-renderiza a tela).
+let navCounts = { mensagens: 0, notificacoes: 0 };
+let navCountsSeq = 0;
+const countBadge = (id) => {
+  const n = navCounts[id] || 0;
+  return n ? `<span class="count-badge" aria-hidden="true">${n > 9 ? "9+" : n}</span>` : "";
+};
+const countLabel = (id, label) => {
+  const n = navCounts[id] || 0;
+  if (!n) return label;
+  return `${label}, ${n} ${id === "mensagens" ? "mensagens não lidas" : "avisos não lidos"}`;
+};
+async function refreshNavCounts() {
+  if (!session) return;
+  const seq = ++navCountsSeq;
+  try {
+    const [dash, notif] = await Promise.all([
+      api("/api/dashboard"),
+      api("/api/notifications").catch(() => ({ notifications: [] })),
+    ]);
+    if (seq !== navCountsSeq || !session) return;
+    navCounts = { mensagens: dash.messages || 0, notificacoes: notif.notifications.length };
+    document.querySelectorAll("[data-count-for]").forEach((el) => {
+      el.outerHTML = `<span data-count-for="${el.dataset.countFor}">${countBadge(el.dataset.countFor)}</span>`;
+    });
+    document.querySelectorAll("[data-tab]").forEach((b) => {
+      const label = b.dataset.label;
+      if (label) b.setAttribute("aria-label", countLabel(b.dataset.tab, label));
+    });
+  } catch { /* contador é enfeite: nunca quebra a navegação */ }
+}
 async function viewDashboard() {
   const role = session.user.role;
   const firstName = session.user.name.trim().split(/\s+/)[0];
   app.innerHTML = `<div class="dashhead">
     <div><h1>Olá, ${esc(firstName)}</h1>
     <p class="muted">${role === "empresa" ? "Empresa" : "Freelancer"} · ${esc(session.user.documentType || "Documento")} ${esc(session.user.documentMasked || "")}</p></div></div>
-    <nav class="tabs" aria-label="Seções">${TABS[role].map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}" ${tab === id ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>
+    <nav class="tabs" aria-label="Seções">${TABS[role].map(([id, label]) => `<button data-tab="${id}" data-label="${label}" aria-label="${esc(countLabel(id, label))}" class="${tab === id ? "active" : ""}" ${tab === id ? 'aria-current="page"' : ""}>${label}<span data-count-for="${id}">${countBadge(id)}</span></button>`).join("")}</nav>
     <section id="panel"><p class="muted">Carregando…</p></section>
+    ${role === "empresa" && tab !== "publicar" ? `<button class="fab" id="fabPublish" aria-label="Publicar vaga">${icon("plus")}<span>Publicar vaga</span></button>` : ""}
     <nav class="bottomnav" aria-label="Navegação principal">${BOTTOM.map(([id, iconName, label]) =>
-      `<button data-tab="${id}" class="${tab === id ? "active" : ""}" ${tab === id ? 'aria-current="page"' : ""}>${icon(iconName)}<span>${label}</span></button>`).join("")}</nav>`;
+      `<button data-tab="${id}" data-label="${label}" aria-label="${esc(countLabel(id, label))}" class="${tab === id ? "active" : ""}" ${tab === id ? 'aria-current="page"' : ""}>${icon(iconName)}<span>${label}</span><span data-count-for="${id}">${countBadge(id)}</span></button>`).join("")}</nav>`;
+  document.body.classList.toggle("has-fab", role === "empresa" && tab !== "publicar");
   app.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; render(); window.scrollTo({ top: 0 }); });
+  document.getElementById("fabPublish")?.addEventListener("click", () => { tab = "publicar"; render(); window.scrollTo({ top: 0 }); });
+  refreshNavCounts();
   const panel = document.getElementById("panel");
   try {
     if (tab === "inicio") return panelInicio(panel, role);
@@ -472,6 +538,7 @@ async function panelVagas(panel, role) {
   }
   const f = jobFilters;
   panel.innerHTML = `
+    <div class="jobs-toolbar">
     <div class="searchbar">
       <input id="search" type="search" aria-label="Buscar vagas" placeholder="Buscar vaga, categoria ou cidade…"
         value="${esc(f.q)}" autocomplete="off" />
@@ -495,6 +562,7 @@ async function panelVagas(panel, role) {
       <button class="secondary" id="clearFilters">Limpar filtros</button>
     </div>
     <div class="chips active-filters" id="activeFilters"></div>
+    </div>
     <p class="muted count" id="jobCount" aria-live="polite">Carregando…</p>
     <div class="grid" id="jobGrid"></div>`;
 
@@ -553,7 +621,7 @@ async function panelVagas(panel, role) {
       document.getElementById("jobCount").textContent =
         `${data.total} ${data.total === 1 ? "vaga" : "vagas"}`;
       document.getElementById("jobGrid").innerHTML = data.jobs.map((j) => jobCard(j, role)).join("")
-        || `<div class="card empty"><span class="eic" aria-hidden="true">🔎</span><h3>Nenhuma vaga encontrada</h3>
+        || `<div class="card empty">${emptyArt("search")}<h3>Nenhuma vaga encontrada</h3>
             <p>Ajuste a busca ou limpe os filtros.</p>
             ${jobFiltersActive() ? `<button class="secondary" id="emptyClear">Limpar filtros</button>` : ""}</div>`;
       document.getElementById("emptyClear")?.addEventListener("click", clearAll);
@@ -589,7 +657,8 @@ async function panelVagas(panel, role) {
 const jobCard = (j, role) => `<article class="card hover">
   <div class="badge-row"><span class="badge">${esc(j.category)}</span><span class="badge ok">${esc(statusLabel(j.status))}</span></div>
   <h3 class="clamp2" style="margin-top:10px" title="${esc(j.title)}">${esc(j.title)}</h3>
-  <p class="muted clamp1" title="${esc(j.companyName)} · ${esc(j.location)}">${esc(j.companyName)} · ${esc(j.location)}</p>
+  ${partyLine(j.companyName, j.companyPhotoUrl, j.companyVerified, j.companyRatingAvg, j.companyRatingCount)}
+  <p class="muted clamp1" title="${esc(j.location)}">${esc(j.location)}</p>
   <p class="clamp2">${esc(j.description)}</p>
   ${role === "freelancer"
     ? `<p class="muted small">Taxa paga pela empresa — <strong>sem desconto para você</strong>.</p>`
@@ -642,7 +711,7 @@ async function panelPublicar(panel) {
   const credit = finance?.totals?.creditBalanceCents || 0;
   panel.innerHTML = `<div class="card form-card"><h2>Publicar vaga</h2>
     <p class="muted">Freelancer recebe <strong>100% da diária</strong>. Você paga a diária + <strong>taxa de 10%</strong> (simulado) para publicar.</p>
-    ${credit ? `<p class="badge teal">🎟️ Crédito disponível: ${money(credit)} — será abatido automaticamente desta vaga.</p>` : ""}
+    ${credit ? `<p class="badge teal">Crédito disponível: ${money(credit)} — será abatido automaticamente desta vaga.</p>` : ""}
     <label for="jTitle">Título</label><input id="jTitle" placeholder="Ex.: Instalação de ar-condicionado" />
     <div class="form-grid">
       <div><label for="jCategory">Categoria</label><input id="jCategory" placeholder="Ex.: Manutenção" /></div>
@@ -686,6 +755,7 @@ async function panelPublicar(panel) {
 /* Etapa de pagamento simulado: a vaga só é publicada após confirmar aqui.
    Código Pix FICTÍCIO (SIMULADO-…), nunca um payload Pix real válido. */
 function panelPagamento(panel, job) {
+  document.body.classList.add("paying"); // FAB some nesta etapa (CSS)
   const daily = job.dailyCents ?? job.budgetCents;
   const fee = job.feeCents ?? feeOf(daily);
   const total = job.totalCents ?? daily + fee;
@@ -785,7 +855,9 @@ async function panelCandidaturas(panel, role) {
   panel.innerHTML = `<div class="grid">${applications.map((a) => `<article class="card">
     <div class="badge-row"><span class="badge ${a.status === "aceita" ? "ok" : a.status === "recusada" ? "bad" : "warn"}">${esc(statusLabel(a.status))}</span></div>
     <h3 style="margin-top:10px">${esc(a.jobTitle || "Vaga")}</h3>
-    <p class="muted">${role === "empresa" ? `Candidato: ${esc(a.freelancerName || "")}` : `Empresa: ${esc(a.companyName || "")}`}</p>
+    ${role === "empresa"
+      ? partyLine(a.freelancerName, a.freelancerPhotoUrl, a.freelancerVerified, a.freelancerRatingAvg, a.freelancerRatingCount)
+      : partyLine(a.companyName, a.companyPhotoUrl, a.companyVerified, a.companyRatingAvg, a.companyRatingCount)}
     ${a.message ? `<p>${esc(a.message)}</p>` : ""}
     ${a.status === "recusada" ? `<div class="msg reject-note"><strong>Motivo:</strong> ${esc(a.rejectReason || "Vaga preenchida por outro profissional")}
       ${a.rejectMessage ? `<br/><span class="muted">“${esc(a.rejectMessage)}”</span>` : ""}</div>` : ""}
@@ -805,16 +877,83 @@ async function panelCandidaturas(panel, role) {
   bindJobButtons(panel);
 }
 
+// Linha do tempo do contrato: Aceito → Check-in → Concluído → Pago.
+// Etapa atual destacada, concluídas marcadas, futuras discretas. Estados
+// especiais (cancelado/falta/disputa) mantêm a trilha honesta pelo que já
+// aconteceu (checkinAt/checkoutAt) e o selo de status explica o resto.
+function contractTimeline(c) {
+  const steps = ["Aceito", "Check-in", "Concluído", "Pago"];
+  let done = 1, current = 1; // aguardando check-in
+  if (c.status === "em_execucao") { done = 2; current = 2; }
+  if (c.status === "aguardando_confirmacao" || c.status === "em_disputa") { done = 3; current = 3; }
+  if (c.status === "concluido") { done = 4; current = -1; }
+  if (c.status === "cancelado" || c.status === "falta_registrada") {
+    done = c.checkoutAt ? 3 : c.checkinAt ? 2 : 1;
+    current = -1;
+  }
+  const stopped = ["cancelado", "falta_registrada"].includes(c.status);
+  const label = `Progresso: ${steps.map((name, i) =>
+    `${name} ${i < done ? "concluído" : i === current ? "atual" : "pendente"}`).join(", ")}`;
+  return `<ol class="timeline ${stopped ? "stopped" : ""} ${c.status === "em_disputa" ? "dispute" : ""}" aria-label="${label}">
+    ${steps.map((name, i) => `<li class="${i < done ? "done" : i === current ? "current" : ""}">
+      <span class="tl-dot" aria-hidden="true">${i < done ? icon("check", "ic tiny") : ""}</span>
+      <span class="tl-label">${name}</span></li>`).join("")}</ol>`;
+}
+// Contador regressivo das 48h: calculado do prazo real (confirmDeadlineAt),
+// atualiza sem recarregar e limpa o intervalo ao trocar de tela (render()).
+let countdownTimer = null;
+function formatRemaining(ms) {
+  if (ms <= 0) return "prazo vencido";
+  const totalMin = Math.floor(ms / 60000);
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days) return `${days}d ${hours}h`;
+  if (hours) return `${hours}h ${String(mins).padStart(2, "0")}min`;
+  if (mins) return `${mins}min`;
+  return "menos de 1 min";
+}
+function bindCountdowns(panel, role) {
+  const boxes = panel.querySelectorAll("[data-deadline]");
+  if (!boxes.length) return;
+  let refreshed = false;
+  const tick = () => {
+    boxes.forEach((box) => {
+      const deadline = new Date(box.dataset.deadline).getTime();
+      const start = box.dataset.start ? new Date(box.dataset.start).getTime() : deadline - 48 * 3600000;
+      const now = Date.now();
+      const remaining = deadline - now;
+      const pct = Math.min(100, Math.max(0, ((now - start) / (deadline - start)) * 100));
+      const text = box.querySelector(".countdown-text");
+      const bar = box.querySelector(".countdown-bar i");
+      if (bar) bar.style.width = `${pct.toFixed(1)}%`;
+      if (text) text.innerHTML = remaining > 0
+        ? (role === "empresa"
+          ? `Confirme ou conteste em <strong>${formatRemaining(remaining)}</strong>. Sem resposta, a diária libera automaticamente (simulado) até <strong>${new Date(deadline).toLocaleString("pt-BR")}</strong>.`
+          : `Liberação automática em <strong>${formatRemaining(remaining)}</strong> se a empresa não responder (simulado), até <strong>${new Date(deadline).toLocaleString("pt-BR")}</strong>.`)
+        : "Prazo de 48h vencido — atualizando o contrato…";
+      if (remaining <= 0 && !refreshed) { refreshed = true; setTimeout(render, 800); }
+    });
+  };
+  tick();
+  countdownTimer = setInterval(tick, 30000);
+}
+
 async function panelContratos(panel, role) {
   const { contracts } = await api("/api/contracts");
   panel.innerHTML = `<div class="grid">${contracts.map((c) => `<article class="card" id="ctr-${c.id}">
     <div class="badge-row"><span class="badge ${c.status === "concluido" ? "ok" : "warn"}">${esc(statusLabel(c.status))}</span>${role === "freelancer" ? `<span class="badge ok">100% da diária para você</span>` : ""}</div>
     <h3 style="margin-top:10px">${esc(c.jobTitle || "Serviço")}</h3>
-    <p class="muted">${esc(c.companyName || "")} × ${esc(c.freelancerName || "")}</p>
+    ${role === "empresa"
+      ? partyLine(c.freelancerName, c.freelancerPhotoUrl, c.freelancerVerified, c.freelancerRatingAvg, c.freelancerRatingCount)
+      : partyLine(c.companyName, c.companyPhotoUrl, c.companyVerified, c.companyRatingAvg, c.companyRatingCount)}
+    ${contractTimeline(c)}
     ${c.payment ? `<p class="muted small">${breakdown(c.payment.dailyCents ?? c.payment.amountCents, c.payment.feeCents, c.payment.totalCents)}<br/>
       Escrow (simulado): <strong>${esc(statusLabel(c.payment.status))}</strong>${c.payment.creditAppliedCents ? ` · crédito aplicado ${money(c.payment.creditAppliedCents)}` : ""}${c.payment.refundedCents ? ` · estornado ${money(c.payment.refundedCents)}` : ""}${c.payment.creditGeneratedCents ? ` · crédito gerado ${money(c.payment.creditGeneratedCents)}` : ""}${c.payment.releasedCents ? ` · diária liberada ${money(c.payment.releasedCents)}` : ""}</p>` : ""}
     ${c.checkinAt ? `<p class="muted">Check-in: ${new Date(c.checkinAt).toLocaleString("pt-BR")}</p>` : ""}
-    ${c.status === "aguardando_confirmacao" ? `<p class="notice warn">${role === "empresa" ? "Confirme ou conteste" : "Empresa confirma ou contesta"} até <strong>${new Date(c.confirmDeadlineAt).toLocaleString("pt-BR")}</strong>. Sem resposta, a diária libera automaticamente (simulado).</p>` : ""}
+    ${c.status === "aguardando_confirmacao" && c.confirmDeadlineAt ? `<div class="notice warn countdown" data-deadline="${esc(c.confirmDeadlineAt)}" data-start="${esc(c.checkoutAt || "")}">
+      <span class="countdown-head">${icon("clock", "ic small")}<span class="countdown-text">Calculando o prazo de 48h…</span></span>
+      <span class="countdown-bar" aria-hidden="true"><i></i></span></div>` : ""}
     ${c.status === "em_disputa" && c.dispute ? `<div class="msg"><strong>Contestação da empresa:</strong> ${esc(c.dispute.reason)}
       ${c.dispute.response ? `<br/><strong>Resposta do freelancer:</strong> ${esc(c.dispute.response)}` : "<br/><span class=\"muted\">Aguardando resposta do freelancer.</span>"}
       <br/><span class="muted small">Pagamento congelado. Saídas: empresa retira a contestação (libera a diária) ou freelancer aceita o estorno (diária volta, taxa vira crédito).</span></div>` : ""}
@@ -846,6 +985,7 @@ async function panelContratos(panel, role) {
       <button class="secondary" id="cameraStopBtn" style="display:none">Desligar câmera</button></div>
       <video id="cam" playsinline style="width:100%;border-radius:12px;margin-top:12px;display:none"></video></div>` : ""}`;
 
+  bindCountdowns(panel, role);
   panel.querySelectorAll("[data-qr]").forEach((b) => b.onclick = async () => {
     try {
       const { qrSvg, token, expiresInSeconds } = await post(`/api/contracts/${b.dataset.qr}/checkin-token`);
@@ -958,7 +1098,7 @@ async function panelCarteira(panel, role) {
         <div class="tx-main"><strong class="clamp1" title="${esc(t.label)}">${esc(t.label)}</strong>
         <span class="muted small clamp1" title="${esc(t.jobTitle || "")}">${t.jobTitle ? esc(t.jobTitle) + " · " : ""}${new Date(t.at).toLocaleString("pt-BR")}</span></div>
         <strong class="${t.amountCents < 0 ? "neg" : "pos"}">${signed(t.amountCents)}</strong></div>`).join("")
-        || `<p class="muted">Nenhuma movimentação ainda.</p>`}
+        || `<div class="empty compact">${emptyArt("wallet")}<p>Nenhuma movimentação ainda.</p></div>`}
       </div>
     </section>
   </div>
@@ -1083,11 +1223,18 @@ async function panelPerfil(panel, role) {
   const { user, stats } = await api("/api/profile");
   panel.innerHTML = `<h2>Perfil</h2>
   <div class="grid">
-    <div class="card"><div class="dashhead"><span class="avatar big" aria-hidden="true">${esc(initials(user.name))}</span>
+    <div class="card"><div class="dashhead">${avatarHtml(user.name, user.photoDataUrl, "big")}
       <div><h3 style="font-size:20px">${esc(user.name)}</h3>
       <span class="badge ${role === "empresa" ? "" : "teal"}">${role === "empresa" ? "Empresa" : "Freelancer"}</span>
+      ${verifiedBadge(user.verified)}
       ${stats.ratingAvg ? ` <span class="rating">★ ${String(stats.ratingAvg).replace(".", ",")}</span> <span class="muted small">(${stats.ratingCount} avaliação(ões))</span>` : ` <span class="muted small">Sem avaliações ainda</span>`}
       </div></div>
+      <div class="photo-actions">
+        <label class="btn secondary file-btn" for="photoInput">${user.photoDataUrl ? "Trocar foto" : "Enviar foto"}</label>
+        <input id="photoInput" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+        ${user.photoDataUrl ? `<button class="ghost danger-outline" id="photoRemove" type="button">Remover foto</button>` : ""}
+        <span class="muted small">JPG, PNG ou WebP. A imagem é reduzida no aparelho antes de salvar; sem foto, mostramos suas iniciais.</span>
+      </div>
       <dl class="kv">
         <dt>E-mail</dt><dd>${esc(user.email)}</dd>
         <dt>Documento</dt><dd>${esc(user.documentType || "")} ${esc(user.documentMasked || "")} <span class="muted small">(mascarado)</span></dd>
@@ -1120,6 +1267,54 @@ async function panelPerfil(panel, role) {
       </ul></div>
   </div>`;
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });
+  const savePhoto = async (photoDataUrl, successText) => {
+    const { user: updated } = await post("/api/profile/photo", { photoDataUrl });
+    session.user = { ...session.user, photoDataUrl: updated.photoDataUrl || null };
+    localStorage.setItem("session", JSON.stringify(session));
+    toast(successText);
+    render();
+  };
+  document.getElementById("photoInput")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const photoDataUrl = await resizePhoto(file);
+      await savePhoto(photoDataUrl, "Foto de perfil atualizada.");
+    } catch (err) { toast(err.message); }
+  });
+  document.getElementById("photoRemove")?.addEventListener("click", async () => {
+    if (!confirm("Remover a foto de perfil? Suas iniciais voltam a aparecer.")) return;
+    try { await savePhoto(null, "Foto removida."); } catch (err) { toast(err.message); }
+  });
+}
+
+// Redimensiona a foto no cliente: recorte quadrado central, máx. 256px, JPEG.
+// Valida tipo/tamanho antes; o servidor valida de novo (mime/tamanho/assinatura).
+async function resizePhoto(file) {
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type))
+    throw new Error("Use uma imagem JPG, PNG ou WebP.");
+  if (file.size > 8 * 1024 * 1024) throw new Error("Imagem muito grande. Envie uma foto menor.");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error("Não foi possível ler essa imagem."));
+      image.src = url;
+    });
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    if (!side) throw new Error("Não foi possível ler essa imagem.");
+    for (const [size, quality] of [[256, 0.85], [192, 0.8], [160, 0.75]]) {
+      const canvas = document.createElement("canvas");
+      canvas.width = size; canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      if (dataUrl.length <= 260000) return dataUrl;
+    }
+    throw new Error("Foto muito grande mesmo reduzida. Tente outra imagem.");
+  } finally { URL.revokeObjectURL(url); }
 }
 
 async function panelMensagens(panel) {
@@ -1131,7 +1326,7 @@ async function panelMensagens(panel) {
   panel.innerHTML = `<div class="card chat-card"><h2>Mensagens${unreadIds.size ? ` <span class="badge">${unreadIds.size} nova(s)</span>` : ""}</h2>
     <div class="chat-list">
     ${messages.map((m) => `<div class="bubble ${m.fromId === session.user.id ? "mine" : ""}">
-      <span class="bubble-meta"><strong>${m.fromId === session.user.id ? "Você" : esc(m.fromName || "")}</strong>${unreadIds.has(m.id) ? ` <span class="badge teal">nova</span>` : ""}
+      <span class="bubble-meta">${avatarHtml(m.fromName || session.user.name, m.fromPhotoUrl, "tiny")}<strong>${m.fromId === session.user.id ? "Você" : esc(m.fromName || "")}</strong>${unreadIds.has(m.id) ? ` <span class="badge teal">nova</span>` : ""}
       <span class="muted">· ${new Date(m.createdAt).toLocaleString("pt-BR")}</span></span>
       <span class="bubble-body">${esc(m.body)}</span>
       ${m.fromId !== session.user.id ? `<button class="ghost bubble-reply" data-reply="${m.fromId}" data-name="${esc(m.fromName || "")}">Responder</button>` : ""}</div>`).join("")
@@ -1159,6 +1354,8 @@ document.addEventListener("click", (e) => {
 });
 function render() {
   stopCamera();
+  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+  document.body.classList.remove("paying");
   document.body.classList.toggle("logged-in", Boolean(session));
   renderNav(); session ? viewDashboard() : viewAuth();
 }

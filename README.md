@@ -242,6 +242,31 @@ Política implementada em paridade (backend, frontend separado e demo):
 - Testes: **29/29** (6 novos de lógica de máscaras em
   `backend/test/masks.test.js`) + smoke do mock e dos servidores reais.
 
+## Pacote rápido de design (2026-12-18)
+
+- **Linha do tempo do contrato**: Aceito → Check-in → Concluído → Pago, com a
+  etapa atual destacada; cancelado/falta/disputa mantêm a trilha pelo que já
+  aconteceu e o selo de status explica o resto.
+- **Contador de 48h**: no contrato aguardando confirmação, tempo restante e
+  barra de progresso calculados do prazo real, atualizando sem recarregar.
+- **Verificado + reputação nos cards** de vaga, candidatura e contrato: selo
+  só quando o estado diz verificado (contas demo; cadastro novo não é, até
+  KYC real), nota média/contagem reais ou "Sem avaliações".
+- **Foto de perfil** opcional (enviar/trocar/remover): redimensionada no
+  cliente para ~256px; servidor valida mime, tamanho (máx. 200 KB) e
+  assinatura do arquivo, e só o dono altera a própria. Sem foto, iniciais.
+  Limitação honesta: backend guarda em memória (some ao reiniciar) e a demo
+  no navegador; produção pede storage de objetos + reencode/antivírus.
+- **Contadores** de mensagens/avisos não lidos nas abas (desktop) e na barra
+  inferior (celular, agora com Mensagens e Avisos; Carteira segue pelo card
+  de saldo do Início e atalhos do Perfil), com teto visual "9+".
+- **Botão flutuante "Publicar vaga"** para a empresa no celular (some na tela
+  Publicar, no pagamento simulado e em modais), **busca fixa** ao rolar as
+  vagas e **estados vazios ilustrados** em SVG no mesmo traço dos ícones.
+- Nenhuma regra de negócio, taxa ou fluxo financeiro mudou.
+- Testes: **31/31** (2 novos: foto com RBAC/validação e reputação/verificado
+  sem vazar documento) + smoke do mock e dos servidores reais.
+
 ## Como rodar o projeto completo
 
 Pré-requisito: Node.js 20+.

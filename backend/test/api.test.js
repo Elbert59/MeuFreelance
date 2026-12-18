@@ -781,4 +781,95 @@ test("recusa sem motivo usa padrão educado; recusa automática diz vaga preench
   assert.equal(auto.rejectReason, "Vaga preenchida por outro profissional");
 });
 
+
+// Foto de perfil + reputação/verificado nos cards (pacote rápido de design).
+// JPEG mínimo válido (assinatura FF D8 FF) e PNG mínimo (assinatura PNG).
+const tinyJpeg = "data:image/jpeg;base64," + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 0xff, 0xd9]).toString("base64");
+const tinyPng = "data:image/png;base64," + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString("base64");
+
+test("foto de perfil: dono envia/troca/remove; tipo, assinatura e tamanho inválidos são recusados", async () => {
+  const freelancer = await login("freelancer@demo.com");
+  const empresa = await login("empresa@demo.com");
+
+  // Sem login não altera foto de ninguém.
+  const anon = await call("/api/profile/photo", { method: "POST", body: { photoDataUrl: tinyJpeg } });
+  assert.equal(anon.status, 401);
+
+  const set = await call("/api/profile/photo", { method: "POST", token: freelancer.token, body: { photoDataUrl: tinyJpeg } });
+  assert.equal(set.status, 200);
+  assert.equal(set.data.user.photoDataUrl, tinyJpeg);
+  assert.equal(set.data.user.document, undefined);
+
+  // A foto do freelancer NÃO muda a foto da empresa (só o dono, via sessão).
+  const empProfile = await call("/api/profile", { token: empresa.token });
+  assert.equal(empProfile.data.user.photoDataUrl, null);
+
+  // Mime não permitido, assinatura forjada e base64 quebrado: 400.
+  for (const bad of [
+    "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+    "data:image/png;base64," + Buffer.from("isto nao e png").toString("base64"),
+    "data:image/jpeg;base64,!!!",
+    "https://exemplo.com/foto.jpg",
+    12345,
+  ]) {
+    const res = await call("/api/profile/photo", { method: "POST", token: freelancer.token, body: { photoDataUrl: bad } });
+    assert.equal(res.status, 400, `deveria recusar: ${String(bad).slice(0, 40)}`);
+  }
+  // Acima do limite decodificado (200 KB): 400 mesmo com assinatura válida.
+  const big = "data:image/jpeg;base64," + Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(210 * 1024, 1),
+  ]).toString("base64");
+  const tooBig = await call("/api/profile/photo", { method: "POST", token: freelancer.token, body: { photoDataUrl: big } });
+  assert.equal(tooBig.status, 400);
+
+  // Trocar por PNG válido e depois remover volta às iniciais (null).
+  const swapped = await call("/api/profile/photo", { method: "POST", token: freelancer.token, body: { photoDataUrl: tinyPng } });
+  assert.equal(swapped.status, 200);
+  assert.equal(swapped.data.user.photoDataUrl, tinyPng);
+  const removed = await call("/api/profile/photo", { method: "POST", token: freelancer.token, body: { photoDataUrl: null } });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.user.photoDataUrl, null);
+});
+
+test("reputação e verificado nos cards: dado real, sem vazar documento/e-mail", async () => {
+  const empresa = await login("empresa@demo.com");
+  const freelancer = await login("freelancer@demo.com");
+
+  // Vagas abertas trazem empresa verificada (seed), reputação e foto (null).
+  const jobs = await call("/api/jobs", { token: freelancer.token });
+  assert.equal(jobs.status, 200);
+  assert.ok(jobs.data.jobs.length > 0);
+  for (const j of jobs.data.jobs) {
+    assert.equal(j.companyVerified, true);
+    assert.equal(typeof j.companyRatingCount, "number");
+    assert.ok("companyRatingAvg" in j && "companyPhotoUrl" in j);
+    assert.equal(j.document, undefined);
+    assert.equal(j.companyDocument, undefined);
+    assert.equal(j.companyEmail, undefined);
+  }
+
+  // Cadastro novo NÃO nasce verificado (sem KYC, sem selo inventado).
+  const novo = await call("/api/auth/register", { method: "POST", body: {
+    role: "freelancer", name: "Novo Freelancer", email: "novo.foto@teste.com",
+    password: "SenhaForte123", document: "12345678909",
+  } });
+  assert.equal(novo.status, 201);
+  assert.equal(novo.data.user.verified, false);
+  assert.equal(novo.data.user.photoDataUrl, null);
+
+  // Candidatura do novo freelancer: empresa vê verified=false e sem avaliações.
+  const job = await createPublishedJob(empresa, { title: "Vaga reputação", category: "Teste", location: "SP", description: "Teste de reputação", budgetCents: 30000 });
+  const applied = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: novo.data.token, body: { message: "Oi" } });
+  assert.equal(applied.status, 201);
+  const apps = await call("/api/applications", { token: empresa.token });
+  const mine = apps.data.applications.find((a) => a.id === applied.data.application.id);
+  assert.ok(mine);
+  assert.equal(mine.freelancerVerified, false);
+  assert.equal(mine.freelancerRatingCount, 0);
+  assert.equal(mine.freelancerRatingAvg, null);
+  assert.equal(mine.freelancerPhotoUrl, null);
+  assert.equal(mine.companyVerified, true);
+  assert.equal(JSON.stringify(mine).includes("12345678909"), false);
+});
+
 test.after(() => server.close());

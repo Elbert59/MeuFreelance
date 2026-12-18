@@ -2,7 +2,7 @@ import http from "node:http";
 import QRCode from "qrcode";
 import { db, audit, publicUser } from "./store.js";
 import { issueToken, verifyToken, hashPassword, verifyPassword, newId, newNonce } from "./security.js";
-import { validateDocumentForRole, isEmail, strongPassword, pixKeyType, maskPixKey } from "./validation.js";
+import { validateDocumentForRole, isEmail, strongPassword, pixKeyType, maskPixKey, validatePhotoDataUrl } from "./validation.js";
 
 const PORT = Number(process.env.PORT || 3333);
 const ALLOWED_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173").split(",");
@@ -34,11 +34,11 @@ function send(res, status, body, origin) {
 }
 const fail = (res, status, error, origin) => send(res, status, { error }, origin);
 
-async function readJson(req) {
+async function readJson(req, maxChars = 100_000) {
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > 100_000) throw new Error("payload_too_large");
+    if (raw.length > maxChars) throw new Error("payload_too_large");
   }
   return raw ? JSON.parse(raw) : {};
 }
@@ -51,7 +51,30 @@ function authUser(req) {
 }
 const requireRole = (user, role) => user && user.role === role;
 
-const jobView = (job) => ({ ...job, companyName: db.users.get(job.companyId)?.name || "Empresa" });
+// Reputação pública compacta: média/contagem reais das avaliações recebidas.
+// "Verificado" só quando o estado diz (seed demo); cadastro novo = false até KYC.
+function ratingSummary(userId) {
+  const received = db.reviews.filter((r) => r.toId === userId);
+  return {
+    ratingCount: received.length,
+    ratingAvg: received.length
+      ? Math.round((received.reduce((sum, r) => sum + r.rating, 0) / received.length) * 10) / 10
+      : null,
+  };
+}
+const partyView = (prefix, userId) => {
+  const u = db.users.get(userId);
+  const rating = ratingSummary(userId);
+  return {
+    [`${prefix}Name`]: u?.name || null,
+    [`${prefix}Verified`]: u?.verified === true,
+    [`${prefix}PhotoUrl`]: u?.photoDataUrl || null,
+    [`${prefix}RatingAvg`]: rating.ratingAvg,
+    [`${prefix}RatingCount`]: rating.ratingCount,
+  };
+};
+const jobView = (job) => ({ ...job, companyName: db.users.get(job.companyId)?.name || "Empresa",
+  ...partyView("company", job.companyId) });
 
 // Busca/filtros de vagas: normalização sem acentos/caixa para "sao paulo"
 // encontrar "São Paulo". Parâmetros inválidos = 400 claro (nunca ignorar em
@@ -100,8 +123,8 @@ const jobFacets = (jobs) => ({
 const contractView = (c) => ({
   ...c,
   jobTitle: db.jobs.get(c.jobId)?.title,
-  companyName: db.users.get(c.companyId)?.name,
-  freelancerName: db.users.get(c.freelancerId)?.name,
+  ...partyView("company", c.companyId),
+  ...partyView("freelancer", c.freelancerId),
   payment: [...db.payments.values()].find((p) => p.contractId === c.id) || null,
 });
 const paymentView = (p) => ({
@@ -113,6 +136,7 @@ const paymentView = (p) => ({
 const reviewView = (r) => ({
   ...r,
   fromName: db.users.get(r.fromId)?.name,
+  fromPhotoUrl: db.users.get(r.fromId)?.photoDataUrl || null,
   toName: db.users.get(r.toId)?.name,
   jobTitle: db.jobs.get(db.contracts.get(r.contractId)?.jobId)?.title,
 });
@@ -464,7 +488,7 @@ export const server = http.createServer(async (req, res) => {
         document: doc.digits, documentType: doc.type,
         passwordHash: hashPassword(password),
         // verified=false até KYC/e-mail; no protótipo a conta já pode testar o fluxo.
-        verified: false, createdAt: new Date().toISOString(),
+        verified: false, photoDataUrl: null, createdAt: new Date().toISOString(),
       };
       db.users.set(user.id, user);
       audit(user.id, "auth.register", user.id);
@@ -628,7 +652,8 @@ export const server = http.createServer(async (req, res) => {
     if (path === "/api/applications" && req.method === "GET") {
       const list = [...db.applications.values()]
         .filter((a) => user.role === "empresa" ? a.companyId === user.id : a.freelancerId === user.id)
-        .map((a) => ({ ...a, jobTitle: db.jobs.get(a.jobId)?.title, freelancerName: db.users.get(a.freelancerId)?.name, companyName: db.users.get(a.companyId)?.name }));
+        .map((a) => ({ ...a, jobTitle: db.jobs.get(a.jobId)?.title,
+          ...partyView("freelancer", a.freelancerId), ...partyView("company", a.companyId) }));
       return send(res, 200, { applications: list }, origin);
     }
 
@@ -688,7 +713,7 @@ export const server = http.createServer(async (req, res) => {
       rejectApplication(app, "recusada_empresa", reason || DEFAULT_REJECT_REASON, message || null);
       audit(user.id, "application.reject", app.id);
       return send(res, 200, { application: { ...app, jobTitle: db.jobs.get(app.jobId)?.title,
-        freelancerName: db.users.get(app.freelancerId)?.name, companyName: db.users.get(app.companyId)?.name } }, origin);
+        ...partyView("freelancer", app.freelancerId), ...partyView("company", app.companyId) } }, origin);
     }
 
     // ---------- Contratos, QR check-in e pagamento ----------
@@ -844,6 +869,18 @@ export const server = http.createServer(async (req, res) => {
     if (path === "/api/profile" && req.method === "GET") {
       return send(res, 200, { user: publicUser(user), stats: profileStats(user) }, origin);
     }
+    if (path === "/api/profile/photo" && req.method === "POST") {
+      if (rateLimited(ip, "profile-photo", 20)) return fail(res, 429, "Muitas tentativas. Aguarde um minuto.", origin);
+      // Só o dono altera a própria foto (a rota não recebe id de outro usuário).
+      // Cliente redimensiona p/ ~256px; servidor valida mime/tamanho/assinatura.
+      // Armazenamento em memória neste protótipo: some ao reiniciar o servidor.
+      const body = await readJson(req, 400_000);
+      const photo = validatePhotoDataUrl(body.photoDataUrl ?? null);
+      if (!photo.ok) return fail(res, 400, photo.error, origin);
+      user.photoDataUrl = photo.photoDataUrl;
+      audit(user.id, photo.photoDataUrl ? "profile.photo_set" : "profile.photo_removed", user.id);
+      return send(res, 200, { user: publicUser(user) }, origin);
+    }
 
     if (path === "/api/finance" && req.method === "GET") {
       const payments = [...db.payments.values()]
@@ -955,7 +992,9 @@ export const server = http.createServer(async (req, res) => {
     if (path === "/api/messages" && req.method === "GET") {
       const list = db.messages
         .filter((m) => m.fromId === user.id || m.toId === user.id)
-        .map((m) => ({ ...m, fromName: db.users.get(m.fromId)?.name, toName: db.users.get(m.toId)?.name }));
+        .map((m) => ({ ...m, fromName: db.users.get(m.fromId)?.name,
+          fromPhotoUrl: db.users.get(m.fromId)?.photoDataUrl || null,
+          toName: db.users.get(m.toId)?.name }));
       return send(res, 200, { messages: list }, origin);
     }
     if (path === "/api/messages/read" && req.method === "POST") {
@@ -972,7 +1011,7 @@ export const server = http.createServer(async (req, res) => {
       if (!text || text.length > 2000) return fail(res, 400, "Mensagem vazia ou longa demais.", origin);
       const msg = { id: newId("msg"), fromId: user.id, toId: to.id, body: text, createdAt: new Date().toISOString(), readAt: null };
       db.messages.push(msg);
-      return send(res, 201, { message: { ...msg, fromName: user.name, toName: to.name } }, origin);
+      return send(res, 201, { message: { ...msg, fromName: user.name, fromPhotoUrl: user.photoDataUrl || null, toName: to.name } }, origin);
     }
 
     if (path === "/api/dashboard" && req.method === "GET") {
