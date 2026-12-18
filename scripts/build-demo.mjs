@@ -26,14 +26,19 @@ for (const [name, code] of [["demo-mock.js", mock], ["app.js", app]]) {
 }
 if (css.includes("</style")) throw new Error("styles.css contém </style> e quebraria o arquivo único.");
 
+const CSP_TAG = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' http://localhost:3333 http://127.0.0.1:3333; object-src 'none'; base-uri 'none'; form-action 'self'" />`;
+// Demo em arquivo único: scripts/estilos são os do próprio arquivo e NENHUMA
+// conexão de rede é permitida (connect-src 'none') — nada sai do navegador.
+const DEMO_CSP_TAG = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />`;
 const CSS_TAG = '<link rel="stylesheet" href="styles.css" />';
 const APP_TAG = '<script src="app.js"></script>';
 const FOOTER = "Meu Free · protótipo · pagamentos simulados · não use dados reais";
-for (const [label, needle] of [["link do CSS", CSS_TAG], ["script do app", APP_TAG], ["rodapé", FOOTER]]) {
+for (const [label, needle] of [["CSP", CSP_TAG], ["link do CSS", CSS_TAG], ["script do app", APP_TAG], ["rodapé", FOOTER]]) {
   if (!shell.includes(needle)) throw new Error(`Casca frontend/index.html sem o marcador esperado (${label}). Build abortado sem gerar nada.`);
 }
 
 const demo = shell
+  .replace(CSP_TAG, DEMO_CSP_TAG)
   .replace(CSS_TAG, `<style>\n${css}</style>`)
   .replace(FOOTER, "Meu Free · demonstração · pagamentos simulados · não use dados reais")
   .replace(APP_TAG, [

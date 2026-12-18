@@ -20,11 +20,13 @@ export const db = {
 
 export function audit(actorId, action, targetId) {
   db.audit.push({ id: newId("aud"), actorId, action, targetId, at: new Date().toISOString() });
+  // Teto de memória do protótipo (produção: tabela append-only no PostgreSQL).
+  if (db.audit.length > 10000) db.audit.splice(0, db.audit.length - 10000);
 }
 
 export function publicUser(u) {
   if (!u) return null;
-  const { passwordHash, document, ...rest } = u;
+  const { passwordHash, document, tokenVersion, ...rest } = u;
   // Documento mascarado: nunca exponha CPF/CNPJ completo para outros usuários.
   return { ...rest, documentMasked: document ? `***${document.slice(-4)}` : null };
 }
@@ -33,12 +35,12 @@ function seed() {
   const empresa = {
     id: "usr_empresa_demo", role: "empresa", name: "Empresa Demo Ltda",
     email: "empresa@demo.com", document: "11222333000181", documentType: "CNPJ",
-    passwordHash: hashPassword("Demo@12345"), verified: true, photoDataUrl: null, createdAt: new Date().toISOString(),
+    passwordHash: hashPassword("Demo@12345"), verified: true, photoDataUrl: null, tokenVersion: 0, createdAt: new Date().toISOString(),
   };
   const freelancer = {
     id: "usr_freelancer_demo", role: "freelancer", name: "Freelancer Demo",
     email: "freelancer@demo.com", document: "52998224725", documentType: "CPF",
-    passwordHash: hashPassword("Demo@12345"), verified: true, photoDataUrl: null, createdAt: new Date().toISOString(),
+    passwordHash: hashPassword("Demo@12345"), verified: true, photoDataUrl: null, tokenVersion: 0, createdAt: new Date().toISOString(),
   };
   db.users.set(empresa.id, empresa);
   db.users.set(freelancer.id, freelancer);
@@ -74,4 +76,11 @@ function seed() {
     db.payments.set(payment.id, payment);
   }
 }
-seed();
+// Contas/vagas demo têm senha conhecida e verified=true: úteis para testar,
+// CRÍTICAS se expostas como produção. Trava: em produção o seed NÃO roda,
+// salvo opt-in explícito ALLOW_DEMO_SEED=true (ambiente de demonstração);
+// SEED_DEMO=false desliga em qualquer ambiente.
+export const seedEnabled = process.env.SEED_DEMO !== "false"
+  && (process.env.NODE_ENV !== "production" || process.env.ALLOW_DEMO_SEED === "true");
+if (seedEnabled) seed();
+else console.warn("[segurança] Seed demo desligado (produção ou SEED_DEMO=false): nenhuma conta demo criada.");

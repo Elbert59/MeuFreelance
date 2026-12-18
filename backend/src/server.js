@@ -1,19 +1,46 @@
 import http from "node:http";
 import QRCode from "qrcode";
 import { db, audit, publicUser } from "./store.js";
-import { issueToken, verifyToken, hashPassword, verifyPassword, newId, newNonce } from "./security.js";
-import { validateDocumentForRole, isEmail, strongPassword, pixKeyType, maskPixKey, validatePhotoDataUrl } from "./validation.js";
+import { issueToken, verifyToken, hashPassword, verifyPassword, verifyPasswordDummy, newId, newNonce } from "./security.js";
+import { validateDocumentForRole, isEmail, strongPassword, pixKeyType, maskPixKey, validatePhotoDataUrl, textField } from "./validation.js";
 
 const PORT = Number(process.env.PORT || 3333);
-const ALLOWED_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173").split(",");
+// CORS: lista explícita de origens, nunca "*": com Authorization no header,
+// origem curinga permitiria qualquer site chamar a API com o token vazado.
+const ALLOWED_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173")
+  .split(",").map((o) => o.trim()).filter((o) => o && o !== "*");
 
-// Rate-limit simples por IP (produção: Redis + WAF). Protege login/cadastro/check-in.
+// Rate-limit em memória por chave (IP, conta ou e-mail). Produção: Redis +
+// WAF, porque em memória não compartilha entre instâncias e zera no restart.
+// O mapa é podado para o próprio limitador não virar vetor de exaustão de
+// memória com chaves infinitas (IPs/e-mails forjados).
 const hits = new Map();
-function rateLimited(ip, bucket, limit = 30, windowMs = 60_000) {
-  const key = `${bucket}:${ip}`, now = Date.now();
+function pruneHits(now) {
+  if (hits.size < 5000) return;
+  for (const [key, arr] of hits) {
+    const fresh = arr.filter((t) => now - t < 10 * 60_000);
+    if (fresh.length) hits.set(key, fresh); else hits.delete(key);
+  }
+  // Ainda gigante após podar expirados: descarta as chaves mais antigas.
+  while (hits.size >= 10000) hits.delete(hits.keys().next().value);
+}
+function rateCheck(key, limit, windowMs) {
+  const now = Date.now();
   const arr = (hits.get(key) || []).filter((t) => now - t < windowMs);
+  hits.set(key, arr);
+  return arr.length >= limit;
+}
+function rateRecord(key) {
+  const now = Date.now();
+  pruneHits(now);
+  const arr = hits.get(key) || [];
   arr.push(now); hits.set(key, arr);
-  return arr.length > limit;
+}
+function rateLimited(ip, bucket, limit = 30, windowMs = 60_000) {
+  const key = `${bucket}:${ip}`;
+  const limited = rateCheck(key, limit, windowMs);
+  rateRecord(key);
+  return limited;
 }
 
 function send(res, status, body, origin) {
@@ -21,8 +48,16 @@ function send(res, status, body, origin) {
     "Content-Type": "application/json; charset=utf-8",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
+    // API JSON não deve ser embutida, executada nem usada como documento.
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
     "Cache-Control": "no-store",
+    "Vary": "Origin",
+    // HSTS só faz sentido atrás de HTTPS (produção); em localhost quebraria o dev.
+    ...(process.env.NODE_ENV === "production"
+      ? { "Strict-Transport-Security": "max-age=31536000; includeSubDomains" } : {}),
   };
   if (origin && ALLOWED_ORIGINS.includes(origin)) {
     headers["Access-Control-Allow-Origin"] = origin;
@@ -34,21 +69,47 @@ function send(res, status, body, origin) {
 }
 const fail = (res, status, error, origin) => send(res, status, { error }, origin);
 
-async function readJson(req, maxChars = 100_000) {
-  let raw = "";
+// Corpo JSON com teto em BYTES (não caracteres), objeto simples obrigatório e
+// chaves perigosas recusadas (prototype pollution via __proto__/constructor).
+// JSON malformado vira 400 genérico, nunca 500 com stack.
+async function readJson(req, maxBytes = 100_000) {
+  const chunks = [];
+  let total = 0;
   for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > maxChars) throw new Error("payload_too_large");
+    total += chunk.length;
+    if (total > maxBytes) throw new Error("payload_too_large");
+    chunks.push(chunk);
   }
-  return raw ? JSON.parse(raw) : {};
+  if (!total) return {};
+  let parsed;
+  try { parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { throw new Error("invalid_json"); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid_json");
+  const scan = (value, depth) => {
+    if (depth > 6 || !value || typeof value !== "object") return;
+    for (const key of Object.keys(value)) {
+      if (key === "__proto__" || key === "constructor" || key === "prototype")
+        throw new Error("invalid_json");
+      scan(value[key], depth + 1);
+    }
+  };
+  scan(parsed, 0);
+  return parsed;
 }
 
 function authUser(req) {
-  const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  const header = req.headers.authorization || "";
+  if (header.length > 4200) return null;
+  const token = header.replace(/^Bearer\s+/i, "");
   const payload = verifyToken(token);
-  if (!payload?.sub) return null;
-  return db.users.get(payload.sub) || null;
+  if (!payload?.sub || payload.purpose) return null; // token de check-in não autentica
+  const user = db.users.get(payload.sub) || null;
+  // Revogação: logout incrementa tokenVersion e invalida todos os tokens
+  // emitidos antes (o papel vem do banco, nunca do token).
+  if (!user || (payload.tv || 0) !== (user.tokenVersion || 0)) return null;
+  return user;
 }
+const issueAuthToken = (user) => issueToken({ sub: user.id, role: user.role, tv: user.tokenVersion || 0 });
 const requireRole = (user, role) => user && user.role === role;
 
 // Reputação pública compacta: média/contagem reais das avaliações recebidas.
@@ -73,7 +134,14 @@ const partyView = (prefix, userId) => {
     [`${prefix}RatingCount`]: rating.ratingCount,
   };
 };
-const jobView = (job) => ({ ...job, companyName: db.users.get(job.companyId)?.name || "Empresa",
+// Visão pública da vaga: sem o código de pagamento (mesmo fictício, é dado da
+// empresa dona) e sem valores internos de cobrança/crédito.
+const jobView = (job) => {
+  const { simulatedPixCode, creditAppliedCents, chargedCents, ...safe } = job;
+  return { ...safe, companyName: db.users.get(job.companyId)?.name || "Empresa",
+    ...partyView("company", job.companyId) };
+};
+const ownJobView = (job) => ({ ...job, companyName: db.users.get(job.companyId)?.name || "Empresa",
   ...partyView("company", job.companyId) });
 
 // Busca/filtros de vagas: normalização sem acentos/caixa para "sao paulo"
@@ -96,13 +164,16 @@ function parseJobFilters(params) {
     return { error: "Faixa de diária inválida: use centavos inteiros, sem sinal." };
   if (minDailyCents !== null && maxDailyCents !== null && minDailyCents > maxDailyCents)
     return { error: "Diária mínima maior que a máxima." };
-  return { q: normalizeText(params.get("q")), category: normalizeText(params.get("category")),
-    location: normalizeText(params.get("location")), minDailyCents, maxDailyCents, sort };
+  const q = normalizeText(params.get("q")), category = normalizeText(params.get("category")),
+    location = normalizeText(params.get("location"));
+  if (q.length > 200 || category.length > 80 || location.length > 120)
+    return { error: "Busca ou filtro muito longo." };
+  return { q, category, location, minDailyCents, maxDailyCents, sort };
 }
 function filterJobs(jobs, f) {
   const daily = (j) => j.dailyCents ?? j.budgetCents;
   const when = (j) => Date.parse(j.publishedAt || j.createdAt || 0) || 0;
-  const terms = f.q ? f.q.split(" ") : [];
+  const terms = f.q ? f.q.split(" ").slice(0, 10) : [];
   const found = jobs.filter((j) => {
     const haystack = normalizeText(`${j.title} ${j.description} ${j.category} ${j.location} ${db.users.get(j.companyId)?.name || ""}`);
     return terms.every((t) => haystack.includes(t))
@@ -463,46 +534,70 @@ function buildNotifications(user) {
 
 export const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
-  const url = new URL(req.url, `http://${req.headers.host}`);
-  const path = url.pathname;
   const ip = req.socket.remoteAddress || "unknown";
   try {
+    if ((req.url || "").length > 2048) return fail(res, 414, "Endereço muito longo.", origin);
+    if (!["GET", "POST", "OPTIONS"].includes(req.method))
+      return fail(res, 405, "Método não permitido.", origin);
+    // Corpo só em JSON: POST "simples" de outro site (formulário) é recusado
+    // antes de qualquer rota — defesa em profundidade junto ao Bearer token.
+    if (req.method === "POST" && Number(req.headers["content-length"] || 0) > 0
+        && !String(req.headers["content-type"] || "").toLowerCase().startsWith("application/json"))
+      return fail(res, 415, "Envie os dados em JSON.", origin);
+    const url = new URL(req.url, "http://localhost");
+    const path = url.pathname;
     if (req.method === "OPTIONS") return send(res, 204, {}, origin);
     if (path === "/api/health") return send(res, 200, { ok: true, service: "meu-free-api" }, origin);
 
     // ---------- Autenticação ----------
     if (path === "/api/auth/register" && req.method === "POST") {
       if (rateLimited(ip, "register", 10)) return fail(res, 429, "Muitas tentativas. Aguarde um minuto.", origin);
-      const { role, name, email, password, document } = await readJson(req);
+      const { role, name, email, password, document } = await readJson(req, 10_000);
       if (!["empresa", "freelancer"].includes(role)) return fail(res, 400, "Selecione empresa ou freelancer.", origin);
-      if (!name || String(name).trim().length < 3) return fail(res, 400, "Informe o nome completo ou razão social.", origin);
+      const cleanName = textField(name, { min: 3, max: 120 });
+      if (!cleanName) return fail(res, 400, "Informe o nome completo ou razão social (até 120 caracteres).", origin);
       if (!isEmail(email)) return fail(res, 400, "E-mail inválido.", origin);
-      if (!strongPassword(password)) return fail(res, 400, "Senha: mínimo 10 caracteres, com maiúscula, minúscula e número.", origin);
+      if (!strongPassword(password)) return fail(res, 400, "Senha: 10 a 128 caracteres, com maiúscula, minúscula e número.", origin);
       const doc = validateDocumentForRole(role, document);
       if (!doc.ok) return fail(res, 400, doc.error, origin);
       const emailNorm = String(email).trim().toLowerCase();
-      if ([...db.users.values()].some((u) => u.email === emailNorm)) return fail(res, 409, "E-mail já cadastrado.", origin);
-      if ([...db.users.values()].some((u) => u.document === doc.digits)) return fail(res, 409, "Documento já cadastrado.", origin);
+      // Genérico de propósito: não revelar se foi o e-mail ou o documento que
+      // já existe (enumeração de contas/documentos de terceiros).
+      if ([...db.users.values()].some((u) => u.email === emailNorm || u.document === doc.digits))
+        return fail(res, 409, "Não foi possível concluir o cadastro com estes dados. Confira e tente novamente ou faça login.", origin);
       const user = {
-        id: newId("usr"), role, name: String(name).trim(), email: emailNorm,
+        id: newId("usr"), role, name: cleanName, email: emailNorm,
         document: doc.digits, documentType: doc.type,
         passwordHash: hashPassword(password),
         // verified=false até KYC/e-mail; no protótipo a conta já pode testar o fluxo.
-        verified: false, photoDataUrl: null, createdAt: new Date().toISOString(),
+        verified: false, photoDataUrl: null, tokenVersion: 0, createdAt: new Date().toISOString(),
       };
       db.users.set(user.id, user);
       audit(user.id, "auth.register", user.id);
-      return send(res, 201, { token: issueToken({ sub: user.id, role }), user: publicUser(user) }, origin);
+      return send(res, 201, { token: issueAuthToken(user), user: publicUser(user) }, origin);
     }
 
     if (path === "/api/auth/login" && req.method === "POST") {
       if (rateLimited(ip, "login", 15)) return fail(res, 429, "Muitas tentativas. Aguarde um minuto.", origin);
-      const { email, password } = await readJson(req);
-      const user = [...db.users.values()].find((u) => u.email === String(email || "").trim().toLowerCase());
-      // Mensagem genérica: não revelar se o e-mail existe.
-      if (!user || !verifyPassword(String(password || ""), user.passwordHash)) return fail(res, 401, "E-mail ou senha inválidos.", origin);
+      const { email, password } = await readJson(req, 10_000);
+      const emailNorm = typeof email === "string" ? email.trim().toLowerCase().slice(0, 254) : "";
+      const candidate = typeof password === "string" && password.length <= 128 ? password : "";
+      // Falhas repetidas contra o MESMO e-mail (mesmo trocando de IP) também
+      // são limitadas: freia credential stuffing distribuído.
+      const failKey = `login-fail:${emailNorm}`;
+      if (emailNorm && rateCheck(failKey, 20, 5 * 60_000))
+        return fail(res, 429, "Muitas tentativas. Aguarde alguns minutos e tente novamente.", origin);
+      const user = [...db.users.values()].find((u) => u.email === emailNorm);
+      // Mensagem genérica + hash descartável: nem o texto nem o tempo de
+      // resposta revelam se o e-mail existe.
+      const ok = user ? verifyPassword(candidate, user.passwordHash) : verifyPasswordDummy(candidate);
+      if (!user || !ok) {
+        if (emailNorm) rateRecord(failKey);
+        audit(user?.id || "anon", "auth.login_failed", user?.id || "anon");
+        return fail(res, 401, "E-mail ou senha inválidos.", origin);
+      }
       audit(user.id, "auth.login", user.id);
-      return send(res, 200, { token: issueToken({ sub: user.id, role: user.role }), user: publicUser(user) }, origin);
+      return send(res, 200, { token: issueAuthToken(user), user: publicUser(user) }, origin);
     }
 
     const user = authUser(req);
@@ -510,7 +605,13 @@ export const server = http.createServer(async (req, res) => {
     if (path.startsWith("/api/") && path !== "/api/jobs") {
       if (!user) return fail(res, 401, "Faça login para continuar.", origin);
     }
-    if (path === "/api/me") return send(res, 200, { user: publicUser(user) }, origin);
+    if (path === "/api/me" && req.method === "GET") return send(res, 200, { user: publicUser(user) }, origin);
+    if (path === "/api/auth/logout" && req.method === "POST") {
+      // Revoga TODOS os tokens já emitidos para a conta (inclusive o atual).
+      user.tokenVersion = (user.tokenVersion || 0) + 1;
+      audit(user.id, "auth.logout_revoke_all", user.id);
+      return send(res, 200, { ok: true }, origin);
+    }
 
     // ---------- Vagas ----------
     if (path === "/api/jobs" && req.method === "GET") {
@@ -520,7 +621,7 @@ export const server = http.createServer(async (req, res) => {
         if (!requireRole(user, "empresa")) return fail(res, 403, "Somente empresas listam as próprias vagas.", origin);
         const mine = [...db.jobs.values()].filter((j) => j.companyId === user.id)
           .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-          .map((j) => ({ ...jobView(j), payment: paymentOfJob(j.id) }));
+          .map((j) => ({ ...ownJobView(j), payment: paymentOfJob(j.id) }));
         return send(res, 200, { jobs: mine, total: mine.length }, origin);
       }
       // Público/freelancer: só vagas ABERTAS (aguardando pagamento é invisível).
@@ -533,9 +634,18 @@ export const server = http.createServer(async (req, res) => {
     }
     if (path === "/api/jobs" && req.method === "POST") {
       if (!requireRole(user, "empresa")) return fail(res, 403, "Somente empresas publicam vagas.", origin);
-      const { title, category, location, description, budgetCents } = await readJson(req);
-      if (!title || !category || !location || !description) return fail(res, 400, "Preencha título, categoria, local e descrição.", origin);
-      if (!Number.isInteger(budgetCents) || budgetCents <= 0) return fail(res, 400, "Informe um valor válido para a diária.", origin);
+      if (rateLimited(user.id, "job-create", 30)) return fail(res, 429, "Muitas vagas criadas. Aguarde um minuto.", origin);
+      const body = await readJson(req, 20_000);
+      const title = textField(body.title, { min: 3, max: 120 });
+      const category = textField(body.category, { min: 2, max: 60 });
+      const location = textField(body.location, { min: 2, max: 120 });
+      const description = textField(body.description, { min: 3, max: 2000, multiline: true });
+      const { budgetCents } = body;
+      if (!title || !category || !location || !description)
+        return fail(res, 400, "Preencha título, categoria, local e descrição dentro dos limites (título até 120 e descrição até 2000 caracteres).", origin);
+      // Teto anti-abuso/erro de digitação: diária de até R$ 100.000,00.
+      if (!Number.isSafeInteger(budgetCents) || budgetCents < 100 || budgetCents > 10_000_000)
+        return fail(res, 400, "Informe uma diária entre R$ 1,00 e R$ 100.000,00.", origin);
       // Taxa de 10% sobre a diária, paga só pela empresa; freelancer recebe a
       // diária integral. A vaga nasce AGUARDANDO PAGAMENTO (não visível para
       // freelancers): só após a empresa confirmar o pagamento SIMULADO ela é
@@ -561,7 +671,7 @@ export const server = http.createServer(async (req, res) => {
         createdAt: job.createdAt, paidAt: null, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
       db.payments.set(payment.id, payment);
       audit(user.id, "job.create_awaiting_simulated_payment", job.id);
-      return send(res, 201, { job: { ...jobView(job), payment } }, origin);
+      return send(res, 201, { job: { ...ownJobView(job), payment } }, origin);
     }
 
     const payJobMatch = path.match(/^\/api\/jobs\/([^/]+)\/pay-simulated$/);
@@ -588,7 +698,7 @@ export const server = http.createServer(async (req, res) => {
         payment.paidAt = now;
       }
       audit(user.id, "job.simulated_payment_confirmed_published", job.id);
-      return send(res, 200, { job: { ...jobView(job), payment } }, origin);
+      return send(res, 200, { job: { ...ownJobView(job), payment } }, origin);
     }
 
     const cancelJobMatch = path.match(/^\/api\/jobs\/([^/]+)\/cancel$/);
@@ -625,7 +735,7 @@ export const server = http.createServer(async (req, res) => {
         if (payment) refundFull(payment, user.id, "job.cancel_full_refund");
         audit(user.id, "job.cancel", job.id);
       }
-      return send(res, 200, { job: { ...jobView(job), payment } }, origin);
+      return send(res, 200, { job: { ...ownJobView(job), payment } }, origin);
     }
 
     const applyMatch = path.match(/^\/api\/jobs\/([^/]+)\/apply$/);
@@ -642,8 +752,12 @@ export const server = http.createServer(async (req, res) => {
         return fail(res, 409, "Sua candidatura a esta vaga foi recusada pela empresa e não é possível se candidatar novamente.", origin);
       if (previous)
         return fail(res, 409, "Você já se candidatou a esta vaga.", origin);
-      const { message } = await readJson(req);
-      const app = { id: newId("app"), jobId: job.id, companyId: job.companyId, freelancerId: user.id, message: String(message || "").slice(0, 1000), status: "pendente", closedReason: null, rejectReason: null, rejectMessage: null, rejectedAt: null, createdAt: new Date().toISOString() };
+      if (rateLimited(user.id, "apply", 30)) return fail(res, 429, "Muitas candidaturas. Aguarde um minuto.", origin);
+      const { message } = await readJson(req, 10_000);
+      const cleanMessage = message === undefined || message === "" ? ""
+        : textField(message, { min: 1, max: 1000, multiline: true });
+      if (cleanMessage === null) return fail(res, 400, "Mensagem da candidatura inválida ou longa demais (máximo 1000 caracteres).", origin);
+      const app = { id: newId("app"), jobId: job.id, companyId: job.companyId, freelancerId: user.id, message: cleanMessage, status: "pendente", closedReason: null, rejectReason: null, rejectMessage: null, rejectedAt: null, createdAt: new Date().toISOString() };
       db.applications.set(app.id, app);
       audit(user.id, "application.create", app.id);
       return send(res, 201, { application: app }, origin);
@@ -703,11 +817,15 @@ export const server = http.createServer(async (req, res) => {
       if (!app || app.companyId !== user.id) return fail(res, 404, "Candidatura não encontrada.", origin);
       if (app.status !== "pendente")
         return fail(res, 409, "Só é possível recusar uma candidatura pendente.", origin);
-      const body = await readJson(req).catch(() => ({}));
-      const reason = String(body.reason || "").trim();
-      const message = String(body.message || "").trim();
-      if (reason.length > 120) return fail(res, 400, "Motivo muito longo (máximo 120 caracteres).", origin);
-      if (message.length > 280) return fail(res, 400, "Mensagem muito longa (máximo 280 caracteres).", origin);
+      const body = await readJson(req, 10_000);
+      // Motivo só da lista fechada (sem texto livre disfarçado de motivo);
+      // a mensagem opcional continua livre, curta e escapada na exibição.
+      const reason = body.reason === undefined || body.reason === "" ? ""
+        : (REJECT_REASONS.includes(body.reason) ? body.reason : null);
+      if (reason === null) return fail(res, 400, "Selecione um motivo válido para a recusa.", origin);
+      const message = body.message === undefined || body.message === "" ? ""
+        : textField(body.message, { min: 1, max: 280, multiline: true });
+      if (message === null) return fail(res, 400, "Mensagem muito longa (máximo 280 caracteres).", origin);
       // Recusa manual: vaga segue aberta, escrow/taxa/crédito intactos e as
       // demais candidaturas não são afetadas.
       rejectApplication(app, "recusada_empresa", reason || DEFAULT_REJECT_REASON, message || null);
@@ -727,14 +845,23 @@ export const server = http.createServer(async (req, res) => {
     const qrMatch = path.match(/^\/api\/contracts\/([^/]+)\/checkin-token$/);
     if (qrMatch && req.method === "POST") {
       if (!requireRole(user, "empresa")) return fail(res, 403, "Somente a empresa gera o QR de check-in.", origin);
+      if (rateLimited(user.id, "checkin-token", 20)) return fail(res, 429, "Muitos códigos gerados. Aguarde um minuto.", origin);
       const contract = db.contracts.get(qrMatch[1]);
       if (!contract || contract.companyId !== user.id) return fail(res, 404, "Contrato não encontrado.", origin);
       if (contract.status !== "aguardando_checkin") return fail(res, 409, "Check-in não está pendente para este contrato.", origin);
       // QR seguro: token assinado + nonce de uso único + validade curta (5 min)
       // + vinculado ao contrato E ao freelancer contratado. Foto/print do QR
-      // expira rápido e não pode ser reutilizado (anti-replay).
+      // expira rápido e não pode ser reutilizado (anti-replay). Gerar um novo
+      // código invalida os anteriores ainda não usados do mesmo contrato, e
+      // nonces expirados são podados (memória limitada).
+      const nowMs = Date.now();
+      for (const [n, rec] of db.checkinNonces) {
+        if (rec.contractId === contract.id && !rec.usedAt) db.checkinNonces.delete(n);
+        else if (rec.expiresAt && rec.expiresAt < nowMs - 10 * 60_000) db.checkinNonces.delete(n);
+      }
       const nonce = newNonce();
-      db.checkinNonces.set(nonce, { contractId: contract.id, freelancerId: contract.freelancerId, usedAt: null });
+      db.checkinNonces.set(nonce, { contractId: contract.id, freelancerId: contract.freelancerId,
+        usedAt: null, expiresAt: nowMs + 5 * 60_000 });
       // Prefixo MF- identifica o código do Meu Free (mesmo formato da demo);
       // o QR carrega o código completo e o check-in aceita com ou sem prefixo.
       const token = "MF-" + issueToken({ purpose: "checkin", contractId: contract.id, freelancerId: contract.freelancerId, nonce }, 5 * 60);
@@ -746,12 +873,17 @@ export const server = http.createServer(async (req, res) => {
     if (path === "/api/checkin" && req.method === "POST") {
       if (rateLimited(ip, "checkin", 20)) return fail(res, 429, "Muitas tentativas de check-in.", origin);
       if (!requireRole(user, "freelancer")) return fail(res, 403, "Somente o freelancer contratado faz check-in.", origin);
-      const { token } = await readJson(req);
-      const payload = verifyToken(String(token || "").trim().replace(/^MF-/i, ""));
+      if (rateLimited(user.id, "checkin-user", 20)) return fail(res, 429, "Muitas tentativas de check-in.", origin);
+      const { token } = await readJson(req, 10_000);
+      if (typeof token !== "string" || token.length > 2048)
+        return fail(res, 400, "QR inválido ou expirado. Peça um novo à empresa.", origin);
+      const payload = verifyToken(token.trim().replace(/^MF-/i, ""));
       if (!payload || payload.purpose !== "checkin") return fail(res, 400, "QR inválido ou expirado. Peça um novo à empresa.", origin);
       if (payload.freelancerId !== user.id) return fail(res, 403, "Este QR foi emitido para outro freelancer.", origin);
       const record = db.checkinNonces.get(payload.nonce);
-      if (!record || record.usedAt) return fail(res, 409, "Este QR já foi utilizado.", origin);
+      if (!record || record.contractId !== payload.contractId)
+        return fail(res, 400, "QR inválido ou expirado. Peça um novo à empresa.", origin);
+      if (record.usedAt) return fail(res, 409, "Este QR já foi utilizado.", origin);
       const contract = db.contracts.get(payload.contractId);
       if (!contract || contract.freelancerId !== user.id || contract.status !== "aguardando_checkin")
         return fail(res, 409, "Contrato não está aguardando check-in.", origin);
@@ -773,15 +905,19 @@ export const server = http.createServer(async (req, res) => {
         return fail(res, 404, "Contrato não encontrado.", origin);
       const payment = paymentOfContract(contract.id);
       const isCompany = contract.companyId === user.id;
-      const body = await readJson(req).catch(() => ({}));
+      const body = await readJson(req, 10_000);
+      const bodyText = (value, max) => value === undefined || value === "" ? ""
+        : textField(value, { min: 1, max, multiline: true });
 
       if (action === "cancel") {
         if (contract.status !== "aguardando_checkin")
           return fail(res, 409, "Só é possível cancelar antes do check-in.", origin);
+        const cancelReason = bodyText(body.reason, 500);
+        if (cancelReason === null) return fail(res, 400, "Motivo inválido ou longo demais.", origin);
         contract.status = "cancelado";
         contract.cancelledBy = user.id;
         contract.cancelledAt = new Date().toISOString();
-        contract.cancelReason = String(body.reason || "").trim().slice(0, 500) || null;
+        contract.cancelReason = cancelReason || null;
         if (payment) refundDailyFeeToCredit(payment, user.id, "contract.cancel_refund_credit");
         audit(user.id, "contract.cancel", contract.id);
         return send(res, 200, { contract: contractView(contract) }, origin);
@@ -819,10 +955,10 @@ export const server = http.createServer(async (req, res) => {
         if (!isCompany) return fail(res, 403, "Somente a empresa contesta a conclusão.", origin);
         if (contract.status !== "aguardando_confirmacao")
           return fail(res, 409, "Contestação só dentro do prazo de 48h após o checkout.", origin);
-        const reason = String(body.reason || "").trim();
-        if (reason.length < 5) return fail(res, 400, "Descreva o motivo da contestação.", origin);
+        const reason = bodyText(body.reason, 1000);
+        if (!reason || reason.length < 5) return fail(res, 400, "Descreva o motivo da contestação (até 1000 caracteres).", origin);
         contract.status = "em_disputa";
-        contract.dispute = { reason: reason.slice(0, 1000), openedAt: new Date().toISOString(),
+        contract.dispute = { reason, openedAt: new Date().toISOString(),
           openedBy: user.id, response: null, respondedAt: null };
         audit(user.id, "contract.dispute_open", contract.id);
         return send(res, 200, { contract: contractView(contract) }, origin);
@@ -830,9 +966,9 @@ export const server = http.createServer(async (req, res) => {
       if (action === "dispute/respond") {
         if (isCompany) return fail(res, 403, "Somente o freelancer responde à contestação.", origin);
         if (contract.status !== "em_disputa") return fail(res, 409, "Contrato não está em disputa.", origin);
-        const response = String(body.response || "").trim();
-        if (response.length < 2) return fail(res, 400, "Escreva sua resposta à contestação.", origin);
-        contract.dispute.response = response.slice(0, 1000);
+        const response = bodyText(body.response, 1000);
+        if (!response || response.length < 2) return fail(res, 400, "Escreva sua resposta à contestação (até 1000 caracteres).", origin);
+        contract.dispute.response = response;
         contract.dispute.respondedAt = new Date().toISOString();
         audit(user.id, "contract.dispute_respond", contract.id);
         return send(res, 200, { contract: contractView(contract) }, origin);
@@ -919,8 +1055,8 @@ export const server = http.createServer(async (req, res) => {
     }
     if (path === "/api/wallet/withdraw" && req.method === "POST") {
       if (rateLimited(ip, "withdraw", 10)) return fail(res, 429, "Muitas tentativas de saque. Aguarde um minuto.", origin);
-      const { amountCents, pixKey } = await readJson(req);
-      if (!Number.isInteger(amountCents) || amountCents <= 0)
+      const { amountCents, pixKey } = await readJson(req, 10_000);
+      if (!Number.isSafeInteger(amountCents) || amountCents <= 0)
         return fail(res, 400, "Informe um valor de saque maior que zero.", origin);
       const keyType = pixKeyType(pixKey);
       if (!keyType)
@@ -954,7 +1090,11 @@ export const server = http.createServer(async (req, res) => {
       }, origin);
     }
     if (path === "/api/reviews" && req.method === "POST") {
-      const { contractId, rating, comment } = await readJson(req);
+      if (rateLimited(user.id, "review", 20)) return fail(res, 429, "Muitas avaliações. Aguarde um minuto.", origin);
+      const { contractId, rating, comment } = await readJson(req, 10_000);
+      const cleanComment = comment === undefined || comment === "" ? ""
+        : textField(comment, { min: 1, max: 500, multiline: true });
+      if (cleanComment === null) return fail(res, 400, "Comentário inválido ou longo demais (máximo 500 caracteres).", origin);
       const contract = db.contracts.get(contractId);
       // Terceiro sem vínculo não enxerga o contrato (404, sem vazar existência).
       if (!contract || (contract.companyId !== user.id && contract.freelancerId !== user.id))
@@ -968,7 +1108,7 @@ export const server = http.createServer(async (req, res) => {
       const review = {
         id: newId("rev"), contractId: contract.id, fromId: user.id,
         toId: contract.companyId === user.id ? contract.freelancerId : contract.companyId,
-        rating, comment: String(comment || "").trim().slice(0, 500),
+        rating, comment: cleanComment,
         createdAt: new Date().toISOString(),
       };
       db.reviews.push(review);
@@ -980,8 +1120,10 @@ export const server = http.createServer(async (req, res) => {
       return send(res, 200, { notifications: buildNotifications(user) }, origin);
     }
     if (path === "/api/notifications/read" && req.method === "POST") {
-      const body = await readJson(req);
+      const body = await readJson(req, 10_000);
       const ids = Array.isArray(body.ids) ? body.ids : (body.id ? [body.id] : []);
+      if (ids.length > 200 || ids.some((id) => typeof id !== "string" || id.length > 100))
+        return fail(res, 400, "Lista de avisos inválida.", origin);
       if (!db.readNotifications.has(user.id)) db.readNotifications.set(user.id, new Set());
       const read = db.readNotifications.get(user.id);
       for (const id of ids.slice(0, 200)) read.add(String(id).slice(0, 100));
@@ -1003,12 +1145,26 @@ export const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, unread: db.messages.filter((m) => m.toId === user.id && !m.readAt).length }, origin);
     }
     if (path === "/api/messages" && req.method === "POST") {
-      const { toUserId, body } = await readJson(req);
-      const to = db.users.get(toUserId);
+      if (rateLimited(user.id, "message", 60)) return fail(res, 429, "Muitas mensagens. Aguarde um minuto.", origin);
+      const { toUserId, body } = await readJson(req, 10_000);
+      const to = typeof toUserId === "string" && toUserId.length <= 100 ? db.users.get(toUserId) : null;
       if (!to || to.id === user.id) return fail(res, 400, "Destinatário inválido.", origin);
       if (to.role === user.role) return fail(res, 400, "Mensagens são entre empresa e freelancer.", origin);
-      const text = String(body || "").trim();
-      if (!text || text.length > 2000) return fail(res, 400, "Mensagem vazia ou longa demais.", origin);
+      // Anti-spam/golpe: só conversa quem já tem vínculo na plataforma —
+      // candidatura pendente/aceita ou contrato entre as duas partes. Sem
+      // vínculo, ninguém aborda estranhos (principal vetor de golpe fora da
+      // plataforma). A candidatura é o primeiro contato.
+      const linked = [...db.applications.values()].some((a) =>
+          ["pendente", "aceita"].includes(a.status)
+          && ((a.companyId === user.id && a.freelancerId === to.id)
+            || (a.companyId === to.id && a.freelancerId === user.id)))
+        || [...db.contracts.values()].some((c) =>
+          (c.companyId === user.id && c.freelancerId === to.id)
+          || (c.companyId === to.id && c.freelancerId === user.id));
+      if (!linked)
+        return fail(res, 403, "Para conversar, é preciso uma candidatura ou contrato entre vocês. Candidate-se à vaga ou aguarde uma candidatura.", origin);
+      const text = textField(body, { min: 1, max: 2000, multiline: true });
+      if (!text) return fail(res, 400, "Mensagem vazia ou longa demais (máximo 2000 caracteres).", origin);
       const msg = { id: newId("msg"), fromId: user.id, toId: to.id, body: text, createdAt: new Date().toISOString(), readAt: null };
       db.messages.push(msg);
       return send(res, 201, { message: { ...msg, fromName: user.name, fromPhotoUrl: user.photoDataUrl || null, toName: to.name } }, origin);
@@ -1031,11 +1187,23 @@ export const server = http.createServer(async (req, res) => {
 
     return fail(res, 404, "Rota não encontrada.", origin);
   } catch (err) {
-    if (err.message === "payload_too_large") return fail(res, 413, "Conteúdo muito grande.", origin);
-    console.error(err);
+    if (err.message === "payload_too_large") {
+      // Corpo não consumido: responde e encerra a conexão (sem prender socket).
+      res.on("finish", () => req.socket?.destroy());
+      return fail(res, 413, "Conteúdo muito grande.", origin);
+    }
+    if (err.message === "invalid_json") return fail(res, 400, "Dados inválidos. Confira e tente novamente.", origin);
+    // Log sem corpo da requisição nem dados do usuário; resposta genérica.
+    console.error("Erro interno:", err?.message || "desconhecido");
     return fail(res, 500, "Erro interno. Tente novamente.", origin);
   }
 });
+
+// Conexões lentas/presas (slow-loris) não seguram o servidor indefinidamente.
+server.headersTimeout = 10_000;
+server.requestTimeout = 30_000;
+server.keepAliveTimeout = 5_000;
+server.maxRequestsPerSocket = 100;
 
 if (process.env.NODE_ENV !== "test") {
   server.listen(PORT, () => console.log(`API Meu Free em http://localhost:${PORT} (health: /api/health)`));

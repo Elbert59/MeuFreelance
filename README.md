@@ -13,6 +13,33 @@ Pix fictício) e só então a vaga é publicada, com o total retido em escrow si
 > ⚠️ Não é produção: dados em memória (somem ao reiniciar), pagamentos simulados,
 > sem KYC real. Veja `docs/SECURITY.md` para o caminho de produção.
 
+## Reforço de segurança (2026-12-18, auditoria completa)
+
+Auditoria de backend, frontend e demo pública, com correções em paridade e
+testes novos em `backend/test/security.test.js` (detalhes e modelo de ameaças
+em `docs/SECURITY.md`). Resumo:
+
+- **Segredo e seed com trava de produção**: sem `APP_SECRET` forte o servidor
+  não sobe em produção; contas demo (senha conhecida) não são criadas em
+  produção (`SEED_DEMO=false` desliga em qualquer ambiente).
+- **Login/cadastro sem enumeração**: resposta e tempo iguais para e-mail
+  inexistente ou senha errada; cadastro duplicado genérico; limite de falhas
+  por e-mail além do limite por IP.
+- **Mensagens só com vínculo** (candidatura pendente/aceita ou contrato):
+  ninguém aborda estranhos — principal defesa contra spam/golpe. A conversa
+  abre pela candidatura, não pelo card da vaga.
+- **Validação estrita** de tipos/tamanhos em todos os campos, teto de diária,
+  corpo JSON com limite em bytes e chaves perigosas recusadas, POST só em JSON.
+- **Token revogável**: sair invalida todos os tokens da conta no servidor.
+- **QR mais fechado**: código novo invalida o anterior; rate-limit ao gerar e
+  ao tentar check-in. Listagem pública sem código de pagamento nem dados
+  pessoais.
+- **CSP restritiva** no frontend e demo pública com `connect-src 'none'`
+  (nada sai do navegador); senhas da demo com salt+hash (migração apaga o
+  texto puro antigo) e sessão aleatória com expiração.
+- Continua protótipo: dados em memória/localStorage, escrow/Pix simulados,
+  sem KYC/2FA. Produção exige o checklist de `docs/SECURITY.md`.
+
 ## Teste rápido no celular (sem instalar nada)
 
 Abra o link público https://elbert59.github.io/MeuFreelance/ ou o arquivo
@@ -364,6 +391,7 @@ meu-free/
 |---|---|---|---|
 | POST | `/api/auth/register` | público | Cadastro (empresa=CNPJ; freelancer=CPF/CNPJ) |
 | POST | `/api/auth/login` | público | Login, retorna token |
+| POST | `/api/auth/logout` | ambos | Revoga todos os tokens da conta |
 | GET | `/api/health` | público | Health check da API |
 | GET | `/api/me` | ambos | Usuário autenticado (documento mascarado) |
 | GET | `/api/jobs?q=&category=&location=&minDailyCents=&maxDailyCents=&sort=` | público | Vagas abertas com busca/filtros/ordenação (`recent` padrão, `daily_desc`, `daily_asc`); retorna `total` e facetas; parâmetro inválido = 400 |
@@ -374,7 +402,7 @@ meu-free/
 | POST | `/api/jobs/:id/apply` | freelancer | Candidatar-se |
 | GET | `/api/applications` | ambos | Candidaturas do usuário |
 | POST | `/api/applications/:id/accept` | empresa | Aceita, cria contrato + escrow simulado, recusa as demais candidaturas da vaga (2º aceite = 409) |
-| POST | `/api/applications/:id/reject` | empresa dona | Recusa candidatura pendente com motivo (rápido ou texto ≤120) e mensagem opcional (≤280); vaga segue aberta, escrow intacto, freelancer avisado e sem recandidatura à mesma vaga; outra empresa = 404, freelancer = 403, já processada = 409 |
+| POST | `/api/applications/:id/reject` | empresa dona | Recusa candidatura pendente com motivo da lista fechada e mensagem opcional (≤280); vaga segue aberta, escrow intacto, freelancer avisado e sem recandidatura à mesma vaga; outra empresa = 404, freelancer = 403, já processada = 409 |
 | GET | `/api/contracts` | ambos | Contratos do usuário |
 | POST | `/api/contracts/:id/checkin-token` | empresa | Gera QR assinado `MF-…` (5 min, uso único) |
 | POST | `/api/checkin` | freelancer | Valida QR e inicia o serviço |
@@ -395,6 +423,6 @@ meu-free/
 | POST | `/api/reviews` | partes do contrato | Avalia (1–5) após a conclusão; duplicada = 409 |
 | GET | `/api/notifications` | ambos | Avisos derivados do estado, sem os já lidos |
 | POST | `/api/notifications/read` | ambos | Marca notificações como lidas (`{ids:[...]}`) |
-| GET/POST | `/api/messages` | ambos | Mensagens empresa ↔ freelancer (com `readAt`) |
+| GET/POST | `/api/messages` | ambos com vínculo | Mensagens empresa ↔ freelancer só com candidatura pendente/aceita ou contrato (com `readAt`) |
 | POST | `/api/messages/read` | ambos | Marca as mensagens recebidas como lidas |
 | GET | `/api/dashboard` | ambos | Indicadores do dashboard (`messages` = não lidas) |

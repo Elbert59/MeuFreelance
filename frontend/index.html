@@ -6,6 +6,11 @@
   <title>Meu Free — empresas e freelancers com check-in por QR</title>
   <meta name="description" content="Meu Free: freelancer recebe 100% da diária; taxa de 10% só da empresa. Pagamento retido (escrow simulado) e check-in por código de uso único. Demonstração — não use dados reais." />
   <meta name="theme-color" content="#2456e6" />
+  <meta name="referrer" content="no-referrer" />
+  <!-- CSP: só recursos próprios; API local em dev; foto/QR como data:/blob:.
+       A demo em arquivo único troca esta linha por uma ainda mais fechada
+       (scripts/estilos inline do próprio arquivo, connect-src 'none'). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' http://localhost:3333 http://127.0.0.1:3333; object-src 'none'; base-uri 'none'; form-action 'self'" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="pt_BR" />
   <meta property="og:site_name" content="Meu Free" />

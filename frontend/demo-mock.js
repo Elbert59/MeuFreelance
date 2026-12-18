@@ -14,7 +14,36 @@
     }});
   }
   const KEY = "meuFreeDemoDbV1";
-  const uid = (p) => p + "_" + Math.random().toString(36).slice(2, 10);
+  // IDs/sessões/nonces com aleatoriedade criptográfica (nunca Math.random).
+  const randHex = (bytes) => {
+    const buf = new Uint8Array(bytes);
+    (window.crypto || {}).getRandomValues ? window.crypto.getRandomValues(buf)
+      : buf.forEach((_, i) => { buf[i] = Math.floor(Math.random() * 256); });
+    return [...buf].map((b) => b.toString(16).padStart(2, "0")).join("");
+  };
+  const uid = (p) => p + "_" + randHex(12);
+  // Senha na demo: nunca em texto puro no localStorage. Hash SHA-256 com salt
+  // por usuário (a demo é local e sem servidor; produção usa scrypt no backend
+  // — ver docs/SECURITY.md). Contas demo usam salt/hash fixos conhecidos.
+  const DEMO_SALT = "meu-free-demo-v1";
+  const DEMO_HASH = "6e9b5747f2295c699cb86b4180e68b4173fe231ed04f588f1d6f0b514f4b00bf"; // Demo@12345
+  async function hashDemoPassword(salt, password) {
+    const data = new TextEncoder().encode(salt + ":" + password);
+    if (window.crypto?.subtle) {
+      const digest = await window.crypto.subtle.digest("SHA-256", data);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    // Sem WebCrypto (contexto não seguro): hash iterado simples, só para não
+    // guardar texto puro nesta simulação local. NÃO é proteção real.
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    const text = salt + ":" + password;
+    for (let round = 0; round < 5000; round++)
+      for (let i = 0; i < text.length; i++) {
+        h1 = Math.imul(h1 ^ text.charCodeAt(i), 0x01000193) >>> 0;
+        h2 = Math.imul(h2 + text.charCodeAt(i) + round, 0x85ebca6b) >>> 0;
+      }
+    return "fnv" + h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+  }
   const digits = (v) => String(v || "").replace(/\D/g, "");
   function validCPF(v){const c=digits(v);if(c.length!==11||/^(\d)\1{10}$/.test(c))return false;
     const chk=(l)=>{let s=0;for(let i=0;i<l;i++)s+=+c[i]*(l+1-i);const r=(s*10)%11;return (r===10?0:r)===+c[l]};return chk(9)&&chk(10)}
@@ -22,8 +51,8 @@
     const chk=(l)=>{let s=0,w=l-7;for(let i=0;i<l;i++){s+=+c[i]*w--;if(w<2)w=9}const r=s%11;return (r<2?0:11-r)===+c[l]};return chk(12)&&chk(13)}
 
   function seed() {
-    const empresa = { id: "usr_empresa_demo", role: "empresa", name: "Empresa Demo Ltda", email: "empresa@demo.com", password: "Demo@12345", document: "11222333000181", documentType: "CNPJ", verified: true, photoDataUrl: null };
-    const freelancer = { id: "usr_freelancer_demo", role: "freelancer", name: "Freelancer Demo", email: "freelancer@demo.com", password: "Demo@12345", document: "52998224725", documentType: "CPF", verified: true, photoDataUrl: null };
+    const empresa = { id: "usr_empresa_demo", role: "empresa", name: "Empresa Demo Ltda", email: "empresa@demo.com", passwordSalt: DEMO_SALT, passwordHash: DEMO_HASH, document: "11222333000181", documentType: "CNPJ", verified: true, photoDataUrl: null };
+    const freelancer = { id: "usr_freelancer_demo", role: "freelancer", name: "Freelancer Demo", email: "freelancer@demo.com", passwordSalt: DEMO_SALT, passwordHash: DEMO_HASH, document: "52998224725", documentType: "CPF", verified: true, photoDataUrl: null };
     // Variedade para busca/filtros testáveis (espelha o seed do backend).
     const seedJobs = [
       { title: "Instalação de rede e cabeamento", category: "Tecnologia", location: "São Paulo/SP — presencial", budgetCents: 85000, daysAgo: 0, description: "Instalar e testar 12 pontos de rede. Check-in por QR code na chegada." },
@@ -53,7 +82,7 @@
         status: "retido_escrow_simulado", feeStatus: "retida", refundedCents: 0, creditGeneratedCents: 0,
         releasedCents: 0, feeCapturedCents: 0, createdAt: j.createdAt, paidAt: j.paidAt, releasedAt: null, refundedAt: null,
         creditGeneratedAt: null, autoReleased: false })),
-      messages: [], reviews: [], credits: [], withdrawals: [], nonces: {}, readNotifications: {},
+      messages: [], reviews: [], credits: [], withdrawals: [], nonces: {}, readNotifications: {}, sessions: {},
     };
   }
   let db;
@@ -95,6 +124,7 @@
     c.dispute = c.dispute || null; c.autoReleased = !!c.autoReleased; } });
   if (!db.users.length) { const fresh = seed(); db.users = fresh.users; if (!db.jobs.length) db.jobs = fresh.jobs; }
   if (!db.nonces || typeof db.nonces !== "object" || Array.isArray(db.nonces)) db.nonces = {};
+  if (!db.sessions || typeof db.sessions !== "object" || Array.isArray(db.sessions)) db.sessions = {};
   if (!db.readNotifications || typeof db.readNotifications !== "object" || Array.isArray(db.readNotifications)) db.readNotifications = {};
   // Migração seed v2 (busca/filtros): bancos antigos ganham as vagas demo novas
   // que faltam (por título), uma única vez, sem apagar nem duplicar nada.
@@ -132,6 +162,30 @@
   db.messages.forEach((m) => { if (m && m.readAt === undefined) m.readAt = m.createdAt || new Date().toISOString(); });
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
   save();
+  // Migração de segurança: bancos antigos guardavam a senha em texto puro.
+  // Na primeira chamada, troca por salt+hash e apaga o campo antigo.
+  let migrationPromise = null;
+  function ensureMigrated() {
+    if (!migrationPromise) migrationPromise = (async () => {
+      let changed = false;
+      for (const u of db.users) {
+        if (u && typeof u.password === "string") {
+          u.passwordSalt = randHex(12);
+          u.passwordHash = await hashDemoPassword(u.passwordSalt, u.password);
+          delete u.password;
+          changed = true;
+        }
+      }
+      if (changed) save();
+    })();
+    return migrationPromise;
+  }
+  const newSession = (user) => {
+    const token = randHex(32);
+    db.sessions[token] = { userId: user.id, exp: Date.now() + 2 * 60 * 60 * 1000 };
+    save();
+    return token;
+  };
 
   const pub = (u) => u && ({ id: u.id, role: u.role, name: u.name, email: u.email, documentType: u.documentType,
     documentMasked: "***" + u.document.slice(-4), verified: u.verified === true, photoDataUrl: u.photoDataUrl || null });
@@ -148,7 +202,9 @@
       [prefix + "PhotoUrl"]: u?.photoDataUrl || null,
       [prefix + "RatingAvg"]: rating.ratingAvg, [prefix + "RatingCount"]: rating.ratingCount };
   };
-  const jobView = (j) => ({ ...j, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId) });
+  const jobView = (j) => { const { simulatedPixCode, creditAppliedCents, chargedCents, ...safe } = j;
+    return { ...safe, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId) }; };
+  const ownJobView = (j) => ({ ...j, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId) });
   const contractView = (c) => ({ ...c, jobTitle: db.jobs.find((j) => j.id === c.jobId)?.title,
     ...partyView("company", c.companyId), ...partyView("freelancer", c.freelancerId),
     payment: db.payments.find((p) => p.contractId === c.id) || null });
@@ -197,13 +253,16 @@
       return { error: "Faixa de diária inválida: use centavos inteiros, sem sinal." };
     if (minDailyCents !== null && maxDailyCents !== null && minDailyCents > maxDailyCents)
       return { error: "Diária mínima maior que a máxima." };
-    return { q: normalizeText(params.get("q")), category: normalizeText(params.get("category")),
-      location: normalizeText(params.get("location")), minDailyCents, maxDailyCents, sort };
+    const q = normalizeText(params.get("q")), category = normalizeText(params.get("category")),
+      location = normalizeText(params.get("location"));
+    if (q.length > 200 || category.length > 80 || location.length > 120)
+      return { error: "Busca ou filtro muito longo." };
+    return { q, category, location, minDailyCents, maxDailyCents, sort };
   }
   function filterJobs(jobs, f) {
     const daily = (j) => j.dailyCents ?? j.budgetCents;
     const when = (j) => Date.parse(j.publishedAt || j.createdAt || 0) || 0;
-    const terms = f.q ? f.q.split(" ") : [];
+    const terms = f.q ? f.q.split(" ").slice(0, 10) : [];
     const found = jobs.filter((j) => {
       const haystack = normalizeText(`${j.title} ${j.description} ${j.category} ${j.location} ${userById(j.companyId)?.name || ""}`);
       return terms.every((t) => haystack.includes(t))
@@ -353,37 +412,54 @@
   }
 
   const realFetch = window.fetch.bind(window);
-  window.fetch = function (url, options = {}) {
+  window.fetch = async function (url, options = {}) {
     const u = String(url);
     if (!u.includes("/api/")) return realFetch(url, options);
+    await ensureMigrated();
     const path = u.split("/api/")[1].split("?")[0];
     const query = new URLSearchParams(u.split("?")[1] || "");
     const method = options.method || "GET";
-    const body = options.body ? JSON.parse(options.body) : {};
+    let body = {};
+    try { body = options.body ? JSON.parse(options.body) : {}; } catch (e) { return err(400, "Dados inválidos."); }
+    if (!body || typeof body !== "object" || Array.isArray(body)) return err(400, "Dados inválidos.");
+    // Sessão aleatória com expiração (o token NÃO é o id do usuário).
     const auth = (options.headers?.Authorization || "").replace("Bearer ", "");
-    const me = userById(auth);
+    const sessionRec = db.sessions[auth];
+    const me = sessionRec && sessionRec.exp > Date.now() ? userById(sessionRec.userId) : null;
 
+    const textField = (value, min, max) => typeof value === "string"
+      && value.trim().length >= min && value.trim().length <= max ? value.trim() : null;
     if (path === "auth/register" && method === "POST") {
       const { role, name, email, password, document } = body;
-      if (!name || name.trim().length < 3) return err(400, "Informe o nome completo ou razão social.");
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email || "")) return err(400, "E-mail inválido.");
-      if (!(password?.length >= 10 && /[a-z]/.test(password) && /[A-Z]/.test(password) && /\d/.test(password)))
-        return err(400, "Senha: mínimo 10 caracteres, com maiúscula, minúscula e número.");
+      if (!["empresa", "freelancer"].includes(role)) return err(400, "Selecione empresa ou freelancer.");
+      const cleanName = textField(name, 3, 120);
+      if (!cleanName) return err(400, "Informe o nome completo ou razão social (até 120 caracteres).");
+      if (typeof email !== "string" || email.trim().length > 254 || !/^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(email.trim()))
+        return err(400, "E-mail inválido.");
+      if (!(typeof password === "string" && password.length >= 10 && password.length <= 128
+          && /[a-z]/.test(password) && /[A-Z]/.test(password) && /\d/.test(password)))
+        return err(400, "Senha: 10 a 128 caracteres, com maiúscula, minúscula e número.");
       let type = null;
       if (role === "empresa") { if (!validCNPJ(document)) return err(400, "Empresa deve informar um CNPJ válido."); type = "CNPJ"; }
       else if (validCPF(document)) type = "CPF";
       else if (validCNPJ(document)) type = "CNPJ";
       else return err(400, "Freelancer deve informar um CPF ou CNPJ válido.");
-      if (db.users.some((x) => x.email === email.trim().toLowerCase())) return err(409, "E-mail já cadastrado.");
-      if (db.users.some((x) => x.document === digits(document))) return err(409, "Documento já cadastrado.");
-      const user = { id: uid("usr"), role, name: name.trim(), email: email.trim().toLowerCase(), password, document: digits(document), documentType: type, verified: false, photoDataUrl: null };
+      // Genérico: não revelar se foi e-mail ou documento que já existe.
+      if (db.users.some((x) => x.email === email.trim().toLowerCase() || x.document === digits(document)))
+        return err(409, "Não foi possível concluir o cadastro com estes dados. Confira e tente novamente ou faça login.");
+      const salt = randHex(12);
+      const user = { id: uid("usr"), role, name: cleanName, email: email.trim().toLowerCase(),
+        passwordSalt: salt, passwordHash: await hashDemoPassword(salt, password),
+        document: digits(document), documentType: type, verified: false, photoDataUrl: null };
       db.users.push(user); save();
-      return reply(201, { token: user.id, user: pub(user) });
+      return reply(201, { token: newSession(user), user: pub(user) });
     }
     if (path === "auth/login" && method === "POST") {
       const user = db.users.find((x) => x.email === String(body.email || "").trim().toLowerCase());
-      if (!user || user.password !== body.password) return err(401, "E-mail ou senha inválidos.");
-      return reply(200, { token: user.id, user: pub(user) });
+      const candidate = typeof body.password === "string" && body.password.length <= 128 ? body.password : "";
+      const hash = await hashDemoPassword(user?.passwordSalt || DEMO_SALT, candidate);
+      if (!user || hash !== user.passwordHash) return err(401, "E-mail ou senha inválidos.");
+      return reply(200, { token: newSession(user), user: pub(user) });
     }
     if (path === "jobs" && method === "GET") {
       if (query.get("mine") === "1") {
@@ -392,7 +468,7 @@
         processAutoRelease();
         const mine = db.jobs.filter((j) => j.companyId === me.id)
           .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-        return reply(200, { jobs: mine.map((j) => ({ ...jobView(j), payment: paymentOfJob(j.id) })), total: mine.length });
+        return reply(200, { jobs: mine.map((j) => ({ ...ownJobView(j), payment: paymentOfJob(j.id) })), total: mine.length });
       }
       const filters = parseJobFilters(query);
       if (filters.error) return err(400, filters.error);
@@ -403,6 +479,13 @@
     if (!me) return err(401, "Faça login para continuar.");
     processAutoRelease();
     if (path === "me") return reply(200, { user: pub(me) });
+    if (path === "auth/logout" && method === "POST") {
+      // Revoga todas as sessões da conta neste navegador.
+      for (const token of Object.keys(db.sessions))
+        if (db.sessions[token].userId === me.id) delete db.sessions[token];
+      save();
+      return reply(200, { ok: true });
+    }
     if (path === "dashboard") {
       const mine = (c) => c.companyId === me.id || c.freelancerId === me.id;
       return reply(200, { role: me.role,
@@ -416,8 +499,12 @@
     }
     if (path === "jobs" && method === "POST") {
       if (me.role !== "empresa") return err(403, "Somente empresas publicam vagas.");
-      if (!body.title || !body.category || !body.location || !body.description) return err(400, "Preencha título, categoria, local e descrição.");
-      if (!Number.isInteger(body.budgetCents) || body.budgetCents <= 0) return err(400, "Informe um valor válido para a diária.");
+      const title = textField(body.title, 3, 120), category = textField(body.category, 2, 60),
+        location = textField(body.location, 2, 120), description = textField(body.description, 3, 2000);
+      if (!title || !category || !location || !description)
+        return err(400, "Preencha título, categoria, local e descrição dentro dos limites (título até 120 e descrição até 2000 caracteres).");
+      if (!Number.isSafeInteger(body.budgetCents) || body.budgetCents < 100 || body.budgetCents > 10_000_000)
+        return err(400, "Informe uma diária entre R$ 1,00 e R$ 100.000,00.");
       const dailyCents = body.budgetCents;
       const feeCents = feeFor(dailyCents);
       const totalCents = dailyCents + feeCents;
@@ -426,7 +513,7 @@
       // cancelar antes de pagar. Código Pix FICTÍCIO, nunca um payload real.
       const creditAppliedCents = consumeCredit(me.id, Math.min(creditBalance(me.id), totalCents));
       const simulatedPixCode = "SIMULADO-MEU-FREE-" + uid("").slice(1, 13).toUpperCase();
-      const job = { id: uid("job"), companyId: me.id, title: body.title, category: body.category, location: body.location, description: body.description, budgetCents: body.budgetCents,
+      const job = { id: uid("job"), companyId: me.id, title, category, location, description, budgetCents: body.budgetCents,
         dailyCents, feeCents, totalCents, creditAppliedCents, chargedCents: totalCents - creditAppliedCents,
         simulatedPixCode, status: "aguardando_pagamento", createdAt: new Date().toISOString(),
         paidAt: null, publishedAt: null, cancelledAt: null };
@@ -438,7 +525,7 @@
         refundedCents: 0, creditGeneratedCents: 0, releasedCents: 0, feeCapturedCents: 0,
         createdAt: job.createdAt, paidAt: null, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
       db.payments.push(payment); save();
-      return reply(201, { job: { ...jobView(job), payment } });
+      return reply(201, { job: { ...ownJobView(job), payment } });
     }
     let m;
     if ((m = path.match(/^jobs\/([^/]+)\/pay-simulated$/)) && method === "POST") {
@@ -453,7 +540,7 @@
       const payment = paymentOfJob(job.id);
       if (payment) { payment.status = "retido_escrow_simulado"; payment.feeStatus = "retida"; payment.paidAt = now; }
       save();
-      return reply(200, { job: { ...jobView(job), payment } });
+      return reply(200, { job: { ...ownJobView(job), payment } });
     }
     if ((m = path.match(/^jobs\/([^/]+)\/cancel$/)) && method === "POST") {
       if (me.role !== "empresa") return err(403, "Somente a empresa cancela a vaga.");
@@ -478,7 +565,7 @@
         }
       } else if (payment) refundFull(payment);
       save();
-      return reply(200, { job: { ...jobView(job), payment } });
+      return reply(200, { job: { ...ownJobView(job), payment } });
     }
     if ((m = path.match(/^jobs\/([^/]+)\/apply$/)) && method === "POST") {
       if (me.role !== "freelancer") return err(403, "Somente freelancers se candidatam.");
@@ -491,7 +578,9 @@
       if (previous?.status === "recusada" && previous.closedReason === "recusada_empresa")
         return err(409, "Sua candidatura a esta vaga foi recusada pela empresa e não é possível se candidatar novamente.");
       if (previous) return err(409, "Você já se candidatou a esta vaga.");
-      const app = { id: uid("app"), jobId: job.id, companyId: job.companyId, freelancerId: me.id, message: body.message || "", status: "pendente", closedReason: null, rejectReason: null, rejectMessage: null, rejectedAt: null, createdAt: new Date().toISOString() };
+      const cleanMessage = body.message === undefined || body.message === "" ? "" : textField(body.message, 1, 1000);
+      if (cleanMessage === null) return err(400, "Mensagem da candidatura inválida ou longa demais (máximo 1000 caracteres).");
+      const app = { id: uid("app"), jobId: job.id, companyId: job.companyId, freelancerId: me.id, message: cleanMessage, status: "pendente", closedReason: null, rejectReason: null, rejectMessage: null, rejectedAt: null, createdAt: new Date().toISOString() };
       db.applications.push(app); save();
       return reply(201, { application: app });
     }
@@ -534,10 +623,13 @@
       const app = db.applications.find((a) => a.id === m[1]);
       if (!app || app.companyId !== me.id) return err(404, "Candidatura não encontrada.");
       if (app.status !== "pendente") return err(409, "Só é possível recusar uma candidatura pendente.");
-      const reason = String(body.reason || "").trim();
-      const message = String(body.message || "").trim();
-      if (reason.length > 120) return err(400, "Motivo muito longo (máximo 120 caracteres).");
-      if (message.length > 280) return err(400, "Mensagem muito longa (máximo 280 caracteres).");
+      const REASONS = ["Perfil não combina com a vaga", "Experiência insuficiente",
+        "Disponibilidade não atende", "Já escolhemos outro profissional", "Outro motivo"];
+      const reason = body.reason === undefined || body.reason === "" ? ""
+        : (REASONS.includes(body.reason) ? body.reason : null);
+      if (reason === null) return err(400, "Selecione um motivo válido para a recusa.");
+      const message = body.message === undefined || body.message === "" ? "" : textField(body.message, 1, 280);
+      if (message === null) return err(400, "Mensagem muito longa (máximo 280 caracteres).");
       // Recusa manual: vaga segue aberta e escrow/taxa/crédito ficam intactos.
       rejectApplication(app, "recusada_empresa", reason || DEFAULT_REJECT_REASON, message || null);
       save();
@@ -549,7 +641,11 @@
       const contract = db.contracts.find((c) => c.id === m[1]);
       if (!contract || contract.companyId !== me.id) return err(404, "Contrato não encontrado.");
       if (contract.status !== "aguardando_checkin") return err(409, "Check-in não está pendente.");
-      const nonce = uid("nonce") + uid("");
+      for (const [n, rec] of Object.entries(db.nonces)) {
+        if (rec.contractId === contract.id && !rec.usedAt) delete db.nonces[n];
+        else if (rec.exp < Date.now() - 10 * 60 * 1000) delete db.nonces[n];
+      }
+      const nonce = randHex(24);
       db.nonces[nonce] = { contractId: contract.id, freelancerId: contract.freelancerId, usedAt: null, exp: Date.now() + 5 * 60 * 1000 };
       save();
       const token = "MF-" + btoa(JSON.stringify({ nonce, contractId: contract.id }));
@@ -560,7 +656,8 @@
       if (me.role !== "freelancer") return err(403, "Somente o freelancer contratado faz check-in.");
       let payload; try { payload = JSON.parse(atob(String(body.token || "").trim().replace(/^MF-/i, ""))); } catch (e) { return err(400, "Código inválido ou expirado. Peça um novo à empresa."); }
       const rec = db.nonces[payload.nonce];
-      if (!rec || rec.exp < Date.now()) return err(400, "Código inválido ou expirado. Peça um novo à empresa.");
+      if (!rec || rec.contractId !== payload.contractId || rec.exp < Date.now())
+        return err(400, "Código inválido ou expirado. Peça um novo à empresa.");
       if (rec.freelancerId !== me.id) return err(403, "Este código foi emitido para outro freelancer.");
       if (rec.usedAt) return err(409, "Este código já foi utilizado.");
       const contract = db.contracts.find((c) => c.id === rec.contractId);
@@ -804,8 +901,10 @@
     }
     if (path === "notifications/read" && method === "POST") {
       const ids = Array.isArray(body.ids) ? body.ids : (body.id ? [body.id] : []);
+      if (ids.length > 200 || ids.some((id) => typeof id !== "string" || id.length > 100))
+        return err(400, "Lista de avisos inválida.");
       const current = new Set(db.readNotifications[me.id] || []);
-      ids.forEach((id) => current.add(String(id)));
+      ids.forEach((id) => current.add(id));
       db.readNotifications[me.id] = [...current];
       save();
       return reply(200, { ok: true, read: db.readNotifications[me.id].length });
@@ -820,10 +919,19 @@
       .filter((x) => x.fromId === me.id || x.toId === me.id)
       .map((x) => ({ ...x, fromName: userById(x.fromId)?.name, fromPhotoUrl: userById(x.fromId)?.photoDataUrl || null, toName: userById(x.toId)?.name })) });
     if (path === "messages" && method === "POST") {
-      const to = userById(body.toUserId);
+      const to = typeof body.toUserId === "string" && body.toUserId.length <= 100 ? userById(body.toUserId) : null;
       if (!to || to.id === me.id || to.role === me.role) return err(400, "Destinatário inválido.");
-      const text = String(body.body || "").trim();
-      if (!text) return err(400, "Mensagem vazia.");
+      // Anti-spam/golpe (igual ao backend): só com candidatura pendente/aceita
+      // ou contrato entre as partes.
+      const linked = db.applications.some((a) => ["pendente", "aceita"].includes(a.status)
+          && ((a.companyId === me.id && a.freelancerId === to.id)
+            || (a.companyId === to.id && a.freelancerId === me.id)))
+        || db.contracts.some((c) => (c.companyId === me.id && c.freelancerId === to.id)
+          || (c.companyId === to.id && c.freelancerId === me.id));
+      if (!linked)
+        return err(403, "Para conversar, é preciso uma candidatura ou contrato entre vocês. Candidate-se à vaga ou aguarde uma candidatura.");
+      const text = textField(body.body, 1, 2000);
+      if (!text) return err(400, "Mensagem vazia ou longa demais (máximo 2000 caracteres).");
       const msg = { id: uid("msg"), fromId: me.id, toId: to.id, body: text, createdAt: new Date().toISOString(), readAt: null };
       db.messages.push(msg); save();
       return reply(201, { message: { ...msg, fromName: me.name, fromPhotoUrl: me.photoDataUrl || null, toName: to.name } });

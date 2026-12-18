@@ -4,7 +4,19 @@
 // provedor KYC) + verificação de identidade (documento + selfie/liveness).
 export const onlyDigits = (v = "") => String(v).replace(/\D/g, "");
 
+// Campo de texto estrito: exige string, limita tamanho e remove caracteres de
+// controle (quebra de linha/tab só onde multiline=true). Retorna o texto limpo
+// ou null se inválido — tipo inesperado (objeto/array/número) nunca vira
+// "[object Object]" gravado no estado nem texto gigante para abusar da API.
+export function textField(value, { min = 1, max = 500, multiline = false } = {}) {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(multiline ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
+                                        : /[\u0000-\u001f\u007f]/g, "").trim();
+  return cleaned.length >= min && cleaned.length <= max ? cleaned : null;
+}
+
 export function isValidCPF(input) {
+  if (typeof input !== "string" || input.length > 32) return false;
   const cpf = onlyDigits(input);
   if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
   const check = (len) => {
@@ -17,6 +29,7 @@ export function isValidCPF(input) {
 }
 
 export function isValidCNPJ(input) {
+  if (typeof input !== "string" || input.length > 32) return false;
   const cnpj = onlyDigits(input);
   if (cnpj.length !== 14 || /^(\d)\1{13}$/.test(cnpj)) return false;
   const calc = (len) => {
@@ -43,9 +56,12 @@ export function validateDocumentForRole(role, document) {
   return { ok: false, error: "Tipo de conta inválido." };
 }
 
-export const isEmail = (v = "") => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v).trim());
+export const isEmail = (v = "") =>
+  typeof v === "string" && v.trim().length <= 254 && /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
+// Máximo de 128: senha gigante é vetor de DoS no hash (scrypt) e não aumenta
+// a segurança real além disso.
 export const strongPassword = (v = "") =>
-  typeof v === "string" && v.length >= 10 && /[a-z]/.test(v) && /[A-Z]/.test(v) && /\d/.test(v);
+  typeof v === "string" && v.length >= 10 && v.length <= 128 && /[a-z]/.test(v) && /[A-Z]/.test(v) && /\d/.test(v);
 
 /**
  * Formato básico de chave Pix (e-mail, telefone BR, CPF/CNPJ com checksum ou
