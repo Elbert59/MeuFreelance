@@ -217,7 +217,7 @@ function validateAll(validators) {
   return !firstBad;
 }
 const statusLabel = (st) => STATUS[st] || String(st || "").replaceAll("_", " ");
-const emptyState = (icon, title, text) => `<div class="card empty"><span class="eic" aria-hidden="true">${icon}</span><h3>${title}</h3><p>${text}</p></div>`;
+const emptyState = (icon, title, text, actionTab = "", actionLabel = "") => `<div class="card empty"><span class="eic" aria-hidden="true">${icon}</span><h3>${title}</h3><p>${text}</p>${actionTab ? `<button class="secondary" data-empty-goto="${actionTab}">${actionLabel}</button>` : ""}</div>`;
 const starsHtml = (n) => `<span class="rating" aria-label="${n} de 5 estrelas">${"★".repeat(n)}${"☆".repeat(5 - n)}</span>`;
 function toast(text) {
   const el = document.getElementById("toast");
@@ -254,22 +254,23 @@ function viewAuth() {
       <span class="badge teal">Freelancer recebe 100% da diária</span>
       <h1>Contrate freelancers com <span class="grad">segurança</span>.</h1>
       <p class="lead">Taxa só da empresa. Pagamento retido até a entrega e check-in por QR.</p>
-      <div class="chips" aria-label="Resumo">
-        <span>💰 Diária R$ 100 → freelancer recebe R$ 100</span>
-        <span>↩️ Não preencheu: estorno de 100%</span>
-        <span>📷 QR de uso único · 5 min</span>
+      <div class="hero-ctas">
+        <button type="button" data-cta="empresa">Quero contratar</button>
+        <button type="button" class="secondary" data-cta="freelancer">Quero trabalhar</button>
       </div>
-      <div class="steps" aria-label="Como funciona">
-        <div class="step"><b>1</b><strong>Publique</strong><span>Empresa com CNPJ.</span></div>
-        <div class="step"><b>2</b><strong>Pague e publique</strong><span>Pagamento simulado retido.</span></div>
-        <div class="step"><b>3</b><strong>Check-in</strong><span>Código MF- na chegada.</span></div>
-        <div class="step"><b>4</b><strong>Receba</strong><span>Confirmação em até 48h.</span></div>
+      <div class="trust" aria-label="Garantias">
+        <div><b>R$ 100 → R$ 100</b><small>diária integral</small></div>
+        <div><b>100%</b><small>estorno sem preencher</small></div>
+        <div><b>QR · 5 min</b><small>uso único</small></div>
       </div>
-      <p class="muted small hero-note">${DEMO
-        ? "<strong>Demonstração:</strong> dados só neste navegador, escrow simulado. Não use dados reais."
-        : "<strong>Protótipo:</strong> escrow simulado e dados em memória. Não use dados reais."}</p>
+      <ol class="steps" aria-label="Como funciona">
+        <li class="step"><b>1</b><strong>Publique</strong><span>Empresa com CNPJ</span></li>
+        <li class="step"><b>2</b><strong>Pague</strong><span>Valor retido</span></li>
+        <li class="step"><b>3</b><strong>Check-in</strong><span>Código MF-</span></li>
+        <li class="step"><b>4</b><strong>Receba</strong><span>Até 48h</span></li>
+      </ol>
     </div>
-    <div class="card">
+    <div class="card auth-card" id="authCard">
       <div class="seg" role="tablist">
         <button data-mode="login" class="${authMode === "login" ? "active" : ""}">Entrar</button>
         <button data-mode="register" class="${authMode === "register" ? "active" : ""}">Criar conta</button>
@@ -298,7 +299,7 @@ function viewAuth() {
       </div>
       <hr style="border:0;border-top:1px solid var(--border);margin:20px 0" />
       <p class="muted" style="font-size:13px;margin:0 0 10px">Contas de demonstração (senha <code>Demo@12345</code>):</p>
-      <div class="row">
+      <div class="demo-actions">
         <button class="secondary" data-demo="empresa@demo.com">Entrar como empresa</button>
         <button class="secondary" data-demo="freelancer@demo.com">Entrar como freelancer</button>
       </div>
@@ -311,6 +312,12 @@ function viewAuth() {
   };
   app.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { captureDraft(); authMode = b.dataset.mode; render(); });
   app.querySelectorAll("[data-role]").forEach((b) => b.onclick = () => { captureDraft(); authRole = b.dataset.role; authDraft.document = formatDocument(authDraft.document, authRole); render(); });
+  app.querySelectorAll("[data-cta]").forEach((b) => b.onclick = () => {
+    captureDraft(); authMode = "register"; authRole = b.dataset.cta;
+    authDraft.document = formatDocument(authDraft.document, authRole); render();
+    document.getElementById("authCard")?.scrollIntoView({ block: "start", behavior: "smooth" });
+    document.getElementById("fName")?.focus({ preventScroll: true });
+  });
   app.querySelectorAll("[data-demo]").forEach((b) => b.onclick = async () => {
     try { session = await post("/api/auth/login", { email: b.dataset.demo, password: "Demo@12345" }); saveSession(); }
     catch (e) { toast(e.message); }
@@ -394,25 +401,25 @@ async function panelInicio(panel, role) {
   ]);
   const available = wallet?.balances?.availableCents || 0;
   panel.innerHTML = `<div class="stats">
-    <div class="card stat"><span class="muted">👛 Disponível p/ saque</span><b>${money(available)}</b></div>
-    <div class="card stat"><span class="muted">🔒 Retido (simulado)</span><b>${money(d.paymentsHeldCents)}</b></div>
+    <div class="card stat"><span class="muted">Disponível p/ saque</span><b>${money(available)}</b></div>
+    <div class="card stat"><span class="muted">Retido (simulado)</span><b>${money(d.paymentsHeldCents)}</b></div>
     <div class="card stat"><span class="muted">${role === "empresa" ? "Vagas abertas" : "Vagas"}</span><b>${d.openJobs}</b></div>
     <div class="card stat"><span class="muted">Contratos ativos</span><b>${d.activeContracts}</b></div>
     <div class="card stat"><span class="muted">Mensagens novas</span><b>${d.messages}</b></div></div>
-    ${role === "empresa" && d.pendingPayments ? `<div class="card alert"><h3>🧾 ${d.pendingPayments} vaga(s) aguardando pagamento</h3>
+    ${role === "empresa" && d.pendingPayments ? `<div class="card alert"><h3>${d.pendingPayments} vaga(s) aguardando pagamento</h3>
       <p class="muted">Ainda não estão visíveis. Pague (simulado) ou cancele sem cobrança.</p>
       <button class="secondary" data-goto="vagas">Ver vagas</button></div>` : ""}
-    ${notif.notifications.length ? `<div class="card alert"><h3>🔔 ${notif.notifications.length} aviso(s)</h3>
+    ${notif.notifications.length ? `<div class="card alert"><h3>${notif.notifications.length} aviso(s)</h3>
       <p class="muted clamp2">${esc(notif.notifications[0].title)} — ${esc(notif.notifications[0].detail)}</p>
       <button class="secondary" data-goto="notificacoes">Ver avisos</button></div>` : ""}
     <div class="quick">
       ${role === "empresa"
-        ? `<button data-goto="publicar"><strong>➕ Publicar vaga</strong><span>Diária + taxa de 10%.</span></button>
-           <button data-goto="candidaturas"><strong>📥 Candidaturas</strong><span>Aceite e inicie o contrato.</span></button>`
-        : `<button data-goto="vagas"><strong>💼 Ver vagas</strong><span>Serviços abertos para você.</span></button>
-           <button data-goto="contratos"><strong>📷 Check-in</strong><span>Código MF- na chegada.</span></button>`}
-      <button data-goto="carteira"><strong>👛 Carteira</strong><span>Saldos, extrato e saque.</span></button>
-      <button data-goto="perfil"><strong>👤 Perfil</strong><span>Conta e reputação.</span></button>
+        ? `<button data-goto="publicar"><strong>Publicar vaga</strong><span>Diária + taxa de 10%.</span></button>
+           <button data-goto="candidaturas"><strong>Candidaturas</strong><span>Aceite e inicie o contrato.</span></button>`
+        : `<button data-goto="vagas"><strong>Ver vagas</strong><span>Serviços abertos para você.</span></button>
+           <button data-goto="contratos"><strong>Check-in</strong><span>Código MF- na chegada.</span></button>`}
+      <button data-goto="carteira"><strong>Carteira</strong><span>Saldos, extrato e saque.</span></button>
+      <button data-goto="perfil"><strong>Perfil</strong><span>Conta e reputação.</span></button>
     </div>`;
   panel.querySelectorAll("[data-goto]").forEach((b) => b.onclick = () => { tab = b.dataset.goto; render(); window.scrollTo({ top: 0 }); });
 }
@@ -430,7 +437,7 @@ async function panelVagas(panel, role) {
     const { jobs } = await api("/api/jobs?mine=1");
     panel.innerHTML = `<p class="muted count">${jobs.length} ${jobs.length === 1 ? "vaga" : "vagas"}</p>
       <div class="grid" id="jobGrid">${jobs.map((j) => jobCard(j, role)).join("")
-        || emptyState("💼", "Nenhuma vaga ainda", "Publique a primeira na aba Publicar.")}</div>`;
+        || emptyState("💼", "Nenhuma vaga ainda", "Publique a primeira vaga.", "publicar", "Publicar vaga")}</div>`;
     bindJobButtons(panel);
     return;
   }
@@ -551,19 +558,21 @@ async function panelVagas(panel, role) {
   await loadJobs();
 }
 const jobCard = (j, role) => `<article class="card hover">
-  <span class="badge">${esc(j.category)}</span> <span class="badge ok">${esc(statusLabel(j.status))}</span>
+  <div class="badge-row"><span class="badge">${esc(j.category)}</span><span class="badge ok">${esc(statusLabel(j.status))}</span></div>
   <h3 class="clamp2" style="margin-top:10px" title="${esc(j.title)}">${esc(j.title)}</h3>
   <p class="muted clamp1" title="${esc(j.companyName)} · ${esc(j.location)}">${esc(j.companyName)} · ${esc(j.location)}</p>
   <p class="clamp2">${esc(j.description)}</p>
   ${role === "freelancer"
     ? `<p class="muted small">Taxa paga pela empresa — <strong>sem desconto para você</strong>.</p>`
     : `<p class="muted small">${breakdown(j.dailyCents ?? j.budgetCents, j.feeCents, j.totalCents)}${j.creditAppliedCents ? `<br/>Crédito aplicado: <strong>${money(j.creditAppliedCents)}</strong> · cobrado (simulado): <strong>${money(j.chargedCents)}</strong>` : ""}</p>`}
-  <div class="row spread"><span class="price">${role === "freelancer" ? `Você recebe ${money(j.dailyCents ?? j.budgetCents)}` : money(j.dailyCents ?? j.budgetCents)} <span class="muted small">${role === "freelancer" ? "· 100% da diária" : "diária do freelancer"}</span></span>
-  ${role === "freelancer" ? `<span class="row"><button data-apply="${j.id}">Candidatar-se</button>
-    <button class="secondary" data-msg="${j.companyId}" data-name="${esc(j.companyName)}">Mensagem</button></span>` : ""}
-  ${role === "empresa" && j.status === "aguardando_pagamento" ? `<span class="row"><button data-pay-job="${j.id}">Pagar agora (simulado)</button>
-    <button class="secondary" data-cancel-job="${j.id}">Cancelar sem cobrança</button></span>` : ""}
-  ${role === "empresa" && j.status === "aberta" ? `<button class="secondary" data-cancel-job="${j.id}">Cancelar vaga (estorno de 100%)</button>` : ""}</div>
+  <div class="card-actions">
+    <div class="price">${role === "freelancer" ? `Você recebe ${money(j.dailyCents ?? j.budgetCents)}` : money(j.dailyCents ?? j.budgetCents)} <span class="muted small">${role === "freelancer" ? "· 100% da diária" : "diária do freelancer"}</span></div>
+    ${role === "freelancer" ? `<div class="row actions"><button data-apply="${j.id}">Candidatar-se</button>
+      <button class="secondary" data-msg="${j.companyId}" data-name="${esc(j.companyName)}">Mensagem</button></div>` : ""}
+    ${role === "empresa" && j.status === "aguardando_pagamento" ? `<div class="row actions"><button data-pay-job="${j.id}">Pagar agora (simulado)</button>
+      <button class="secondary" data-cancel-job="${j.id}">Cancelar sem cobrança</button></div>` : ""}
+    ${role === "empresa" && j.status === "aberta" ? `<div class="row actions"><button class="secondary" data-cancel-job="${j.id}">Cancelar vaga (estorno de 100%)</button></div>` : ""}
+  </div>
   ${role === "empresa" && j.status === "aguardando_pagamento" ? `<p class="muted small">🧾 Ainda não publicada: confirme o pagamento simulado de <strong>${money(j.chargedCents)}</strong> para ela ficar visível. Nada foi cobrado ainda.</p>` : ""}
   ${role === "empresa" && j.payment && j.status !== "aguardando_pagamento" ? `<p class="muted small">${j.payment.status === "cancelado_sem_cobranca" ? "Cancelada antes do pagamento: nenhuma cobrança foi feita." : `Escrow (simulado): ${esc(statusLabel(j.payment.status))}${j.payment.refundedCents ? ` · estornado ${money(j.payment.refundedCents)}` : ""}`}</p>` : ""}</article>`;
 function bindJobButtons(panel) {
@@ -749,11 +758,11 @@ async function panelCandidaturas(panel, role) {
     ${a.message ? `<p>${esc(a.message)}</p>` : ""}
     ${a.status === "recusada" ? `<div class="msg reject-note"><strong>Motivo:</strong> ${esc(a.rejectReason || "Vaga preenchida por outro profissional")}
       ${a.rejectMessage ? `<br/><span class="muted">“${esc(a.rejectMessage)}”</span>` : ""}</div>` : ""}
-    ${role === "empresa" && a.status === "pendente" ? `<div class="row">
+    ${role === "empresa" && a.status === "pendente" ? `<div class="row actions card-actions">
       <button data-accept="${a.id}">Aceitar e reter pagamento</button>
       <button class="secondary danger-outline" data-reject="${a.id}">Recusar</button>
       <button class="secondary" data-msg="${a.freelancerId}" data-name="${esc(a.freelancerName || "")}">Mensagem</button></div>` : ""}
-  </article>`).join("") || emptyState("📥", "Nenhuma candidatura ainda", role === "empresa" ? "Quando um freelancer se candidatar, ele aparece aqui." : "Candidate-se a uma vaga para acompanhar aqui.")}</div>`;
+  </article>`).join("") || emptyState("📥", "Nenhuma candidatura ainda", role === "empresa" ? "Quando um freelancer se candidatar, ele aparece aqui." : "Candidate-se a uma vaga para acompanhar aqui.", role === "empresa" ? "publicar" : "vagas", role === "empresa" ? "Publicar vaga" : "Ver vagas")}</div>`;
   panel.querySelectorAll("[data-accept]").forEach((b) => b.onclick = async () => {
     try { await post(`/api/applications/${b.dataset.accept}/accept`); toast("Contrato criado! A taxa foi capturada e a diária segue retida (simulado). Gere o QR em Contratos."); tab = "contratos"; render(); }
     catch (e) { toast(e.message); }
@@ -784,7 +793,7 @@ async function panelContratos(panel, role) {
       <textarea id="dispute-${c.id}" maxlength="1000" placeholder="Ex.: serviço incompleto, faltou testar os pontos de rede."></textarea>` : ""}
     ${role === "freelancer" && c.status === "em_disputa" ? `<label for="dispute-resp-${c.id}">Sua resposta à contestação</label>
       <textarea id="dispute-resp-${c.id}" maxlength="1000" placeholder="Explique sua versão com fatos."></textarea>` : ""}
-    <div class="row" style="margin-top:10px">
+    <div class="row actions card-actions">
       ${role === "empresa" && c.status === "aguardando_checkin" ? `<button data-qr="${c.id}">Gerar QR de check-in</button>
         <button class="secondary" data-noshow="${c.id}">Registrar falta do freelancer</button>` : ""}
       ${c.status === "aguardando_checkin" ? `<button class="secondary" data-cancel-contract="${c.id}">Cancelar contrato</button>` : ""}
@@ -796,7 +805,7 @@ async function panelContratos(panel, role) {
       ${role === "freelancer" && c.status === "em_disputa" ? `<button data-dispute-respond="${c.id}">Responder contestação</button>
         <button class="secondary" data-dispute-refund="${c.id}">Aceitar estorno</button>` : ""}
     </div><div class="qrbox" id="qr-${c.id}"></div></article>`).join("")
-    || emptyState("🤝", "Nenhum contrato ainda", role === "empresa" ? "Aceite uma candidatura para criar o primeiro contrato." : "Candidate-se a uma vaga para começar.")}</div>
+    || emptyState("🤝", "Nenhum contrato ainda", role === "empresa" ? "Aceite uma candidatura para criar o primeiro contrato." : "Candidate-se a uma vaga para começar.", role === "empresa" ? "candidaturas" : "vagas", role === "empresa" ? "Ver candidaturas" : "Ver vagas")}</div>
     ${role === "freelancer" ? `<div class="card" style="margin-top:18px;max-width:640px"><h3>Check-in por QR code</h3>
       <p class="muted">Na empresa, escaneie o QR exibido por ela. Neste protótipo web, cole o código do QR
       (ou use a câmera, se o navegador suportar leitura de código de barras).</p>
@@ -886,14 +895,14 @@ async function panelCarteira(panel, role) {
   const b = wallet.balances;
   const signed = (cents) => `${cents < 0 ? "− " : "+ "}${money(Math.abs(cents))}`;
   const cards = [
-    ["👛 Disponível p/ saque", b.availableCents, role === "freelancer" ? "100% da diária liberada" : ""],
-    ["🔒 Retido em escrow", b.heldCents, `${b.heldCount} contrato(s)`],
+    ["Disponível p/ saque", b.availableCents, role === "freelancer" ? "100% da diária liberada" : ""],
+    ["Retido em escrow", b.heldCents, `${b.heldCount} contrato(s)`],
     ...(role === "empresa" ? [
-      ["🧾 Aguardando pagamento", b.pendingPaymentCents, `${b.pendingPaymentCount} vaga(s)`],
-      ["🎟️ Crédito p/ vagas", b.creditBalanceCents, "não sacável"],
+      ["Aguardando pagamento", b.pendingPaymentCents, `${b.pendingPaymentCount} vaga(s)`],
+      ["Crédito p/ vagas", b.creditBalanceCents, "não sacável"],
     ] : []),
-    ...(b.disputeCents ? [["⚠️ Em disputa", b.disputeCents, "congelado"]] : []),
-    ["💸 Já sacado", b.withdrawnCents, "simulado"],
+    ...(b.disputeCents ? [["Em disputa", b.disputeCents, "congelado"]] : []),
+    ["Já sacado", b.withdrawnCents, "simulado"],
   ];
   panel.innerHTML = `<div class="row spread"><h2>Carteira</h2><span class="badge warn">simulação · sem Pix real</span></div>
   <div class="stats wallet-stats">
@@ -935,7 +944,7 @@ async function panelCarteira(panel, role) {
     <p class="muted clamp1">${role === "empresa" ? `Para: ${esc(pay.freelancerName || "—")}` : `De: ${esc(pay.companyName || "—")}`}</p>
     <span class="price">${role === "freelancer" ? `Você recebe ${money(pay.dailyCents ?? pay.amountCents)}` : money(pay.dailyCents ?? pay.amountCents)} <span class="muted small">${role === "freelancer" ? "· 100% da diária" : "diária do freelancer"}</span></span>
     <p class="muted small">${breakdown(pay.dailyCents ?? pay.amountCents, pay.feeCents, pay.totalCents)}</p>
-  </article>`).join("") || emptyState("👛", "Nada por aqui ainda", "Contratos e retenções aparecem aqui.")}</div>`;
+  </article>`).join("") || emptyState("👛", "Nada por aqui ainda", "Contratos e retenções aparecem aqui.", role === "empresa" ? "publicar" : "vagas", role === "empresa" ? "Publicar vaga" : "Ver vagas")}</div>`;
   const amountEl = document.getElementById("wAmount");
   const pixEl = document.getElementById("wPix");
   const summary = document.getElementById("wSummary");
@@ -996,9 +1005,9 @@ async function panelAvaliacoes(panel) {
   const { received, given, pending } = await api("/api/reviews");
   const avg = received.length ? (received.reduce((x, r) => x + r.rating, 0) / received.length).toFixed(1).replace(".", ",") : null;
   panel.innerHTML = `<h2>Avaliações e reputação</h2>
-    <div class="stats"><div class="card stat"><span class="muted">⭐ Sua média</span><b>${avg || "—"}</b>
+    <div class="stats"><div class="card stat"><span class="muted">Sua média</span><b>${avg || "—"}</b>
       <span class="muted small">${received.length} avaliação(ões) recebida(s)</span></div>
-      <div class="card stat"><span class="muted">✍️ Avaliações feitas</span><b>${given.length}</b>
+      <div class="card stat"><span class="muted">Avaliações feitas</span><b>${given.length}</b>
       <span class="muted small">${pending.length} aguardando você</span></div></div>
     ${pending.length ? `<h3 style="margin:20px 0 12px">Avaliar serviços concluídos</h3>
       <div class="grid">${pending.map((c) => `<article class="card">
@@ -1068,7 +1077,7 @@ async function panelPerfil(panel, role) {
       <div class="row"><button class="secondary" data-goto="carteira">Carteira</button>
       <button class="secondary" data-goto="avaliacoes">Ver avaliações</button>
       <button class="secondary" data-goto="regras">Regras</button></div></div>
-    <div class="card"><h3>🔒 Segurança</h3>
+    <div class="card"><h3>Segurança</h3>
       <ul class="clean muted">
         <li>${role === "empresa" ? "Empresa só com CNPJ" : "Freelancer com CPF ou CNPJ"}.</li>
         <li>Documento mascarado; check-in MF- de uso único (5 min).</li>
@@ -1103,6 +1112,15 @@ async function panelMensagens(panel) {
   });
 }
 
-function render() { stopCamera(); renderNav(); session ? viewDashboard() : viewAuth(); }
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-empty-goto]");
+  if (!b || !session) return;
+  tab = b.dataset.emptyGoto; render(); window.scrollTo({ top: 0 });
+});
+function render() {
+  stopCamera();
+  document.body.classList.toggle("logged-in", Boolean(session));
+  renderNav(); session ? viewDashboard() : viewAuth();
+}
 render();
 
