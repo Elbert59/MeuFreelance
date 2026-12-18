@@ -43,7 +43,7 @@ const breakdown = (dailyCents, feeCents, totalCents) =>
   `Diária <strong>${money(dailyCents)}</strong> · taxa 10% <strong>${money(feeCents ?? feeOf(dailyCents))}</strong> · total <strong>${money(totalCents ?? dailyCents + feeOf(dailyCents))}</strong>`;
 const rulesHtml = `<div class="card rules"><h3>Taxa, estorno e prazos</h3>
   <dl class="kv">
-    <dt>Taxa</dt><dd><strong>10% só da empresa.</strong> Diária de R$ 100 → empresa paga R$ 110; freelancer recebe R$ 100.</dd>
+    <dt>Taxa</dt><dd><strong>Freelancer recebe 100% da diária.</strong> Taxa de 10% só da empresa, por cima: diária de R$ 100 → empresa paga R$ 110; freelancer recebe R$ 100.</dd>
     <dt>Publicar</dt><dd>Confirme o <strong>pagamento simulado</strong> para publicar. Cancelar antes: <strong>sem cobrança</strong>.</dd>
     <dt>Não preencheu</dt><dd>Cancelar a vaga aberta: <strong>estorno de 100%</strong>.</dd>
     <dt>Cancelou / faltou</dt><dd>Antes do check-in: diária estornada; taxa vira <strong>crédito</strong> na próxima vaga.</dd>
@@ -251,11 +251,11 @@ function viewAuth() {
   app.innerHTML = `
   <section class="hero">
     <div class="hero-copy">
-      <span class="badge teal">Taxa de 10% só da empresa</span>
+      <span class="badge teal">Freelancer recebe 100% da diária</span>
       <h1>Contrate freelancers com <span class="grad">segurança</span>.</h1>
-      <p class="lead">Diária integral para o freelancer. Pagamento retido até a entrega e check-in por QR.</p>
+      <p class="lead">Taxa só da empresa. Pagamento retido até a entrega e check-in por QR.</p>
       <div class="chips" aria-label="Resumo">
-        <span>💰 Diária R$ 100 → empresa paga R$ 110</span>
+        <span>💰 Diária R$ 100 → freelancer recebe R$ 100</span>
         <span>↩️ Não preencheu: estorno de 100%</span>
         <span>📷 QR de uso único · 5 min</span>
       </div>
@@ -555,8 +555,10 @@ const jobCard = (j, role) => `<article class="card hover">
   <h3 class="clamp2" style="margin-top:10px" title="${esc(j.title)}">${esc(j.title)}</h3>
   <p class="muted clamp1" title="${esc(j.companyName)} · ${esc(j.location)}">${esc(j.companyName)} · ${esc(j.location)}</p>
   <p class="clamp2">${esc(j.description)}</p>
-  <p class="muted small">${breakdown(j.dailyCents ?? j.budgetCents, j.feeCents, j.totalCents)}${j.creditAppliedCents ? `<br/>Crédito aplicado: <strong>${money(j.creditAppliedCents)}</strong> · cobrado (simulado): <strong>${money(j.chargedCents)}</strong>` : ""}</p>
-  <div class="row spread"><span class="price">${money(j.dailyCents ?? j.budgetCents)} <span class="muted small">diária integral</span></span>
+  ${role === "freelancer"
+    ? `<p class="muted small">Taxa paga pela empresa — <strong>sem desconto para você</strong>.</p>`
+    : `<p class="muted small">${breakdown(j.dailyCents ?? j.budgetCents, j.feeCents, j.totalCents)}${j.creditAppliedCents ? `<br/>Crédito aplicado: <strong>${money(j.creditAppliedCents)}</strong> · cobrado (simulado): <strong>${money(j.chargedCents)}</strong>` : ""}</p>`}
+  <div class="row spread"><span class="price">${role === "freelancer" ? `Você recebe ${money(j.dailyCents ?? j.budgetCents)}` : money(j.dailyCents ?? j.budgetCents)} <span class="muted small">${role === "freelancer" ? "· 100% da diária" : "diária do freelancer"}</span></span>
   ${role === "freelancer" ? `<span class="row"><button data-apply="${j.id}">Candidatar-se</button>
     <button class="secondary" data-msg="${j.companyId}" data-name="${esc(j.companyName)}">Mensagem</button></span>` : ""}
   ${role === "empresa" && j.status === "aguardando_pagamento" ? `<span class="row"><button data-pay-job="${j.id}">Pagar agora (simulado)</button>
@@ -601,7 +603,7 @@ async function panelPublicar(panel) {
   const finance = await api("/api/finance").catch(() => null);
   const credit = finance?.totals?.creditBalanceCents || 0;
   panel.innerHTML = `<div class="card form-card"><h2>Publicar vaga</h2>
-    <p class="muted">Diária integral do freelancer + <strong>taxa de 10%</strong>. Pague (simulado) para publicar.</p>
+    <p class="muted">Freelancer recebe <strong>100% da diária</strong>. Você paga a diária + <strong>taxa de 10%</strong> (simulado) para publicar.</p>
     ${credit ? `<p class="badge teal">🎟️ Crédito disponível: ${money(credit)} — será abatido automaticamente desta vaga.</p>` : ""}
     <label for="jTitle">Título</label><input id="jTitle" placeholder="Ex.: Instalação de ar-condicionado" />
     <label for="jCategory">Categoria</label><input id="jCategory" placeholder="Ex.: Manutenção" />
@@ -655,14 +657,14 @@ function panelPagamento(panel, job) {
     <h2 style="margin-top:12px">Confirme o pagamento para publicar a vaga</h2>
     <p class="muted clamp2" title="${esc(job.title)}">“${esc(job.title)}” ainda <strong>não está visível</strong>. ${charged > 0 ? "Confirme para publicar." : "Crédito cobre tudo: confirme sem cobrança."}</p>
     <dl class="kv paykv">
-      <dt>Diária do freelancer (integral)</dt><dd>${money(daily)}</dd>
+      <dt>Diária do freelancer (100% para ele)</dt><dd>${money(daily)}</dd>
       <dt>Taxa Meu Free (10%, só da empresa)</dt><dd>${money(fee)}</dd>
       ${creditApplied ? `<dt>Crédito aplicado</dt><dd>− ${money(creditApplied)}</dd>` : ""}
       <dt>Total a pagar (simulado)</dt><dd class="paytotal">${money(charged)}</dd>
     </dl>
     ${charged > 0 ? `<div class="fakqr" role="img" aria-label="QR code Pix simulado de demonstração"><span>QR Pix<br/>SIMULADO</span></div>
     <p class="muted small" style="text-align:center">Código Pix simulado (fictício, não pague de verdade):<br/><code>${esc(code)}</code></p>` : ""}
-    <p class="muted small">Confirmar retém ${money(total)} (simulado) e publica. Cancelar: <strong>sem cobrança</strong>${creditApplied ? ", crédito restaurado" : ""}.</p>
+    <p class="muted small">A taxa é só sua: o freelancer recebe a diária integral. Confirmar retém ${money(total)} (simulado) e publica. Cancelar: <strong>sem cobrança</strong>${creditApplied ? ", crédito restaurado" : ""}.</p>
     <div class="row" style="margin-top:16px">
       <button id="confirmPayBtn" style="flex:1">${charged > 0 ? `Confirmar pagamento simulado de ${money(charged)}` : "Confirmar publicação (crédito cobre tudo)"}</button>
       <button class="secondary" id="cancelPayBtn">Cancelar sem cobrança</button>
@@ -766,7 +768,7 @@ async function panelCandidaturas(panel, role) {
 async function panelContratos(panel, role) {
   const { contracts } = await api("/api/contracts");
   panel.innerHTML = `<div class="grid">${contracts.map((c) => `<article class="card" id="ctr-${c.id}">
-    <span class="badge ${c.status === "concluido" ? "ok" : "warn"}">${esc(statusLabel(c.status))}</span>
+    <span class="badge ${c.status === "concluido" ? "ok" : "warn"}">${esc(statusLabel(c.status))}</span>${role === "freelancer" ? ` <span class="badge ok">100% da diária para você</span>` : ""}
     <h3 style="margin-top:10px">${esc(c.jobTitle || "Serviço")}</h3>
     <p class="muted">${esc(c.companyName || "")} × ${esc(c.freelancerName || "")}</p>
     ${c.payment ? `<p class="muted small">${breakdown(c.payment.dailyCents ?? c.payment.amountCents, c.payment.feeCents, c.payment.totalCents)}<br/>
@@ -884,7 +886,7 @@ async function panelCarteira(panel, role) {
   const b = wallet.balances;
   const signed = (cents) => `${cents < 0 ? "− " : "+ "}${money(Math.abs(cents))}`;
   const cards = [
-    ["👛 Disponível p/ saque", b.availableCents, ""],
+    ["👛 Disponível p/ saque", b.availableCents, role === "freelancer" ? "100% da diária liberada" : ""],
     ["🔒 Retido em escrow", b.heldCents, `${b.heldCount} contrato(s)`],
     ...(role === "empresa" ? [
       ["🧾 Aguardando pagamento", b.pendingPaymentCents, `${b.pendingPaymentCount} vaga(s)`],
@@ -931,7 +933,7 @@ async function panelCarteira(panel, role) {
     <span class="badge ${pay.status.startsWith("liberado") ? "ok" : pay.status === "cancelado_sem_cobranca" ? "bad" : "warn"}">${esc(statusLabel(pay.status))}</span>
     <h3 class="clamp2" title="${esc(pay.jobTitle || "Serviço")}">${esc(pay.jobTitle || "Serviço")}</h3>
     <p class="muted clamp1">${role === "empresa" ? `Para: ${esc(pay.freelancerName || "—")}` : `De: ${esc(pay.companyName || "—")}`}</p>
-    <span class="price">${money(pay.dailyCents ?? pay.amountCents)} <span class="muted small">diária integral</span></span>
+    <span class="price">${role === "freelancer" ? `Você recebe ${money(pay.dailyCents ?? pay.amountCents)}` : money(pay.dailyCents ?? pay.amountCents)} <span class="muted small">${role === "freelancer" ? "· 100% da diária" : "diária do freelancer"}</span></span>
     <p class="muted small">${breakdown(pay.dailyCents ?? pay.amountCents, pay.feeCents, pay.totalCents)}</p>
   </article>`).join("") || emptyState("👛", "Nada por aqui ainda", "Contratos e retenções aparecem aqui.")}</div>`;
   const amountEl = document.getElementById("wAmount");
