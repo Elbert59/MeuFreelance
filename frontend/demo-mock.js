@@ -82,7 +82,7 @@
         status: "retido_escrow_simulado", feeStatus: "retida", refundedCents: 0, creditGeneratedCents: 0,
         releasedCents: 0, feeCapturedCents: 0, createdAt: j.createdAt, paidAt: j.paidAt, releasedAt: null, refundedAt: null,
         creditGeneratedAt: null, autoReleased: false })),
-      messages: [], reviews: [], credits: [], withdrawals: [], nonces: {}, readNotifications: {}, sessions: {},
+      messages: [], reviews: [], credits: [], withdrawals: [], contractAcceptances: [], nonces: {}, readNotifications: {}, sessions: {},
     };
   }
   let db;
@@ -91,7 +91,7 @@
   // texto) não pode travar a demo — nesse caso recomeça do seed de demonstração.
   if (!db || typeof db !== "object" || Array.isArray(db)) db = seed();
   // Migração defensiva: bancos salvos por versões anteriores não têm as coleções novas.
-  ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews", "credits", "withdrawals"]
+  ["users", "jobs", "applications", "contracts", "payments", "messages", "reviews", "credits", "withdrawals", "contractAcceptances"]
     .forEach((k) => { if (!Array.isArray(db[k])) db[k] = []; });
   // Migração taxa de 10%: vagas/pagamentos/contratos antigos ganham os campos
   // novos com padrão sensato, sem apagar dados (diária = valor antigo).
@@ -204,10 +204,80 @@
   };
   const jobView = (j) => { const { simulatedPixCode, creditAppliedCents, chargedCents, ...safe } = j;
     return { ...safe, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId) }; };
-  const ownJobView = (j) => ({ ...j, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId) });
+  const ownJobView = (j) => ({ ...j, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId), serviceContract: serviceContractSummary(j.id) });
+
+  // Mini contrato de prestação de serviço (modelo demonstrativo) — espelha o
+  // backend: aceite explícito dos dois lados, versão, data/hora, snapshot e
+  // hash do conteúdo. Não promete evitar processo/vínculo trabalhista.
+  const SERVICE_CONTRACT_VERSION = "v1";
+  const SERVICE_CONTRACT_CLAUSES = [
+  "Serviço eventual e autônomo, sem vínculo empregatício e sem exclusividade entre empresa e freelancer.",
+  "O freelancer pode recusar vagas e atender outras empresas; a empresa pode contratar outros profissionais.",
+  "A diária é do freelancer por inteiro. A taxa de 10% é só da empresa, por cima da diária.",
+  "Nesta demonstração, o valor fica retido de forma simulada e é liberado após a confirmação da empresa ou em 48h sem resposta.",
+  "A chegada é registrada por QR ou código de check-in de uso único.",
+  "Cancelamento, falta, estorno e crédito seguem as regras mostradas na plataforma para cada situação.",
+  "Cada parte responde pelos seus atos. A empresa mantém o local seguro e fornece EPI quando o serviço exigir.",
+  "Nota ou recibo do serviço e da taxa serão emitidos conforme o caso e a legislação aplicável.",
+  "Não combinar pagamento por fora da plataforma para este serviço.",
+  "Dados pessoais são usados só para operar o serviço, conforme a LGPD. Em disputa, a plataforma faz a mediação inicial.",
+  ];
+  const serviceContractSnapshot = (job) => ({
+    jobId: job.id, title: job.title, category: job.category, location: job.location,
+    description: job.description, companyId: job.companyId,
+    companyName: userById(job.companyId)?.name || "Empresa",
+    dailyCents: job.dailyCents ?? job.budgetCents, feeCents: job.feeCents, totalCents: job.totalCents,
+  });
+  // Hash determinístico do conteúdo aceito (demo local, sem servidor).
+  const serviceContractHash = (snapshot) => {
+    const text = JSON.stringify({ version: SERVICE_CONTRACT_VERSION, clauses: SERVICE_CONTRACT_CLAUSES, snapshot });
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
+  };
+  const acceptanceOf = (jobId, userId) =>
+    db.contractAcceptances.find((a) => a.jobId === jobId && a.userId === userId) || null;
+  function recordServiceContractAcceptance(job, user) {
+    const existing = acceptanceOf(job.id, user.id);
+    if (existing) return existing;
+    const snapshot = serviceContractSnapshot(job);
+    const acceptance = { id: uid("sca"), jobId: job.id, userId: user.id, role: user.role, name: user.name,
+      version: SERVICE_CONTRACT_VERSION, acceptedAt: new Date().toISOString(),
+      contentHash: serviceContractHash(snapshot), snapshot };
+    db.contractAcceptances.push(acceptance);
+    return acceptance;
+  }
+  const validServiceContractAcceptance = (body) =>
+    body?.serviceContractAccepted === true && body?.serviceContractVersion === SERVICE_CONTRACT_VERSION;
+  const serviceContractSummary = (jobId, freelancerId = null) => {
+    const company = db.contractAcceptances.find((a) => a.jobId === jobId && a.role === "empresa");
+    const freelancer = freelancerId ? acceptanceOf(jobId, freelancerId) : null;
+    return { version: SERVICE_CONTRACT_VERSION,
+      companyAcceptedAt: company?.acceptedAt || null,
+      freelancerAcceptedAt: freelancer?.acceptedAt || null };
+  };
+  function serviceContractView(job, viewer) {
+    const isCompany = viewer.id === job.companyId;
+    const acceptances = db.contractAcceptances
+      .filter((a) => a.jobId === job.id && (isCompany || a.role === "empresa" || a.userId === viewer.id))
+      .map((a) => ({ role: a.role, name: a.name, userId: a.userId, version: a.version,
+        acceptedAt: a.acceptedAt, contentHash: a.contentHash }));
+    return { version: SERVICE_CONTRACT_VERSION, clauses: SERVICE_CONTRACT_CLAUSES,
+      snapshot: serviceContractSnapshot(job), acceptances,
+      companyAccepted: acceptances.some((a) => a.role === "empresa"),
+      freelancerAccepted: acceptances.some((a) => a.role === "freelancer" && (isCompany || a.userId === viewer.id)),
+      legacyNote: "Aceite não registrado (vaga anterior a esta versão).",
+      disclaimer: "Modelo de demonstração: precisa de validação de advogado antes do uso real e não garante ausência de vínculo ou de processo trabalhista — a realidade do serviço prevalece." };
+  }
   const contractView = (c) => ({ ...c, jobTitle: db.jobs.find((j) => j.id === c.jobId)?.title,
     ...partyView("company", c.companyId), ...partyView("freelancer", c.freelancerId),
-    payment: db.payments.find((p) => p.contractId === c.id) || null });
+    payment: db.payments.find((p) => p.contractId === c.id) || null,
+    serviceContract: serviceContractSummary(c.jobId, c.freelancerId) });
   // Foto de perfil: mesma validação do backend (mime, base64, tamanho e
   // assinatura). Na demo fica no localStorage deste navegador.
   function validatePhotoDataUrl(value) {
@@ -505,6 +575,8 @@
         return err(400, "Preencha título, categoria, local e descrição dentro dos limites (título até 120 e descrição até 2000 caracteres).");
       if (!Number.isSafeInteger(body.budgetCents) || body.budgetCents < 100 || body.budgetCents > 10_000_000)
         return err(400, "Informe uma diária entre R$ 1,00 e R$ 100.000,00.");
+      if (!validServiceContractAcceptance(body))
+        return err(400, "Leia e aceite o mini contrato de prestação de serviço para continuar.");
       const dailyCents = body.budgetCents;
       const feeCents = feeFor(dailyCents);
       const totalCents = dailyCents + feeCents;
@@ -524,7 +596,8 @@
         status: "aguardando_pagamento_simulado", feeStatus: "aguardando_pagamento",
         refundedCents: 0, creditGeneratedCents: 0, releasedCents: 0, feeCapturedCents: 0,
         createdAt: job.createdAt, paidAt: null, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
-      db.payments.push(payment); save();
+      db.payments.push(payment);
+      recordServiceContractAcceptance(job, me); save();
       return reply(201, { job: { ...ownJobView(job), payment } });
     }
     let m;
@@ -578,16 +651,20 @@
       if (previous?.status === "recusada" && previous.closedReason === "recusada_empresa")
         return err(409, "Sua candidatura a esta vaga foi recusada pela empresa e não é possível se candidatar novamente.");
       if (previous) return err(409, "Você já se candidatou a esta vaga.");
+      if (!validServiceContractAcceptance(body))
+        return err(400, "Leia e aceite o mini contrato de prestação de serviço para se candidatar.");
       const cleanMessage = body.message === undefined || body.message === "" ? "" : textField(body.message, 1, 1000);
       if (cleanMessage === null) return err(400, "Mensagem da candidatura inválida ou longa demais (máximo 1000 caracteres).");
       const app = { id: uid("app"), jobId: job.id, companyId: job.companyId, freelancerId: me.id, message: cleanMessage, status: "pendente", closedReason: null, rejectReason: null, rejectMessage: null, rejectedAt: null, createdAt: new Date().toISOString() };
-      db.applications.push(app); save();
+      db.applications.push(app);
+      recordServiceContractAcceptance(job, me); save();
       return reply(201, { application: app });
     }
     if (path === "applications") return reply(200, { applications: db.applications
       .filter((a) => me.role === "empresa" ? a.companyId === me.id : a.freelancerId === me.id)
       .map((a) => ({ ...a, jobTitle: db.jobs.find((j) => j.id === a.jobId)?.title,
-        ...partyView("freelancer", a.freelancerId), ...partyView("company", a.companyId) })) });
+        ...partyView("freelancer", a.freelancerId), ...partyView("company", a.companyId),
+        serviceContract: serviceContractSummary(a.jobId, a.freelancerId) })) });
     if ((m = path.match(/^applications\/([^/]+)\/accept$/)) && method === "POST") {
       const app = db.applications.find((a) => a.id === m[1]);
       if (!app || app.companyId !== me.id) return err(404, "Candidatura não encontrada.");
@@ -635,6 +712,23 @@
       save();
       return reply(200, { application: { ...app, jobTitle: db.jobs.find((j) => j.id === app.jobId)?.title,
         ...partyView("freelancer", app.freelancerId), ...partyView("company", app.companyId) } });
+    }
+
+    if ((m = path.match(/^jobs\/([^/]+)\/service-contract$/)) && method === "GET") {
+      const job = db.jobs.find((j) => j.id === m[1]);
+      const isParty = job && (job.companyId === me.id
+        || db.applications.some((a) => a.jobId === job.id && a.freelancerId === me.id)
+        || db.contracts.some((c) => c.jobId === job.id && c.freelancerId === me.id));
+      if (!isParty) return err(404, "Contrato não encontrado.");
+      return reply(200, { serviceContract: serviceContractView(job, me) });
+    }
+    if ((m = path.match(/^contracts\/([^/]+)\/service-contract$/)) && method === "GET") {
+      const contract = db.contracts.find((c) => c.id === m[1]);
+      if (!contract || (contract.companyId !== me.id && contract.freelancerId !== me.id))
+        return err(404, "Contrato não encontrado.");
+      const job = db.jobs.find((j) => j.id === contract.jobId);
+      if (!job) return err(404, "Contrato não encontrado.");
+      return reply(200, { serviceContract: serviceContractView(job, me) });
     }
     if (path === "contracts") return reply(200, { contracts: db.contracts.filter((c) => c.companyId === me.id || c.freelancerId === me.id).map(contractView) });
     if ((m = path.match(/^contracts\/([^/]+)\/checkin-token$/)) && method === "POST") {

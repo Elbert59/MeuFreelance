@@ -116,14 +116,14 @@ test("IDOR: terceiro não acessa nem altera vaga, candidatura, contrato ou QR al
   assert.equal(outra.status, 201);
   const outraToken = outra.data.token;
 
-  const created = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Vaga IDOR", category: "Tecnologia", location: "SP", description: "Teste de IDOR", budgetCents: 50000 } });
+  const created = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Vaga IDOR", category: "Tecnologia", location: "SP", description: "Teste de IDOR", budgetCents: 50000, serviceContractAccepted: true, serviceContractVersion: "v1" } });
   assert.equal(created.status, 201);
   const jobId = created.data.job.id;
   assert.equal((await call(`/api/jobs/${jobId}/pay-simulated`, { method: "POST", token: outraToken })).status, 404);
   assert.equal((await call(`/api/jobs/${jobId}/cancel`, { method: "POST", token: outraToken })).status, 404);
   assert.equal((await call(`/api/jobs/${jobId}/pay-simulated`, { method: "POST", token: empresa.token })).status, 200);
 
-  const app = await call(`/api/jobs/${jobId}/apply`, { method: "POST", token: freelancer.token, body: { message: "Eu faço" } });
+  const app = await call(`/api/jobs/${jobId}/apply`, { method: "POST", token: freelancer.token, body: { message: "Eu faço", serviceContractAccepted: true, serviceContractVersion: "v1" } });
   assert.equal(app.status, 201);
   const appId = app.data.application.id;
   assert.equal((await call(`/api/applications/${appId}/accept`, { method: "POST", token: outraToken })).status, 404);
@@ -148,9 +148,9 @@ test("mensagens só com vínculo (anti-spam/golpe) e validação de vaga", async
   const blocked = await call("/api/messages", { method: "POST", token: estranho.data.token, body: { toUserId: empresa.user.id, body: "Paga uma taxa por fora aqui" } });
   assert.equal(blocked.status, 403);
   // Com candidatura, a conversa abre para os dois lados.
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Vaga conversa", category: "Design", location: "Remoto", description: "Teste de conversa", budgetCents: 30000 } });
+  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Vaga conversa", category: "Design", location: "Remoto", description: "Teste de conversa", budgetCents: 30000, serviceContractAccepted: true, serviceContractVersion: "v1" } });
   await call(`/api/jobs/${job.data.job.id}/pay-simulated`, { method: "POST", token: empresa.token });
-  assert.equal((await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: estranho.data.token, body: { message: "Interesse" } })).status, 201);
+  assert.equal((await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: estranho.data.token, body: { message: "Interesse", serviceContractAccepted: true, serviceContractVersion: "v1" } })).status, 201);
   const allowed = await call("/api/messages", { method: "POST", token: estranho.data.token, body: { toUserId: empresa.user.id, body: "Olá, me candidatei." } });
   assert.equal(allowed.status, 201);
   const tooLong = await call("/api/messages", { method: "POST", token: freelancer.token, body: { toUserId: empresa.user.id, body: "x".repeat(2001) } });
@@ -178,10 +178,10 @@ test("listagem pública não vaza código de pagamento, documento, e-mail nem ha
 test("check-in: código novo invalida o anterior, replay recusado e força bruta limitada", async () => {
   const empresa = await login("empresa@demo.com");
   const freelancer = await login("freelancer@demo.com");
-  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Vaga QR seguro", category: "Tecnologia", location: "SP", description: "Teste QR", budgetCents: 40000 } });
+  const job = await call("/api/jobs", { method: "POST", token: empresa.token, body: { title: "Vaga QR seguro", category: "Tecnologia", location: "SP", description: "Teste QR", budgetCents: 40000, serviceContractAccepted: true, serviceContractVersion: "v1" } });
   assert.equal(job.status, 201, JSON.stringify(job.data));
   assert.equal((await call(`/api/jobs/${job.data.job.id}/pay-simulated`, { method: "POST", token: empresa.token })).status, 200);
-  const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: { message: "Vou" } });
+  const app = await call(`/api/jobs/${job.data.job.id}/apply`, { method: "POST", token: freelancer.token, body: { message: "Vou", serviceContractAccepted: true, serviceContractVersion: "v1" } });
   assert.equal(app.status, 201, JSON.stringify(app.data));
   const accepted = await call(`/api/applications/${app.data.application.id}/accept`, { method: "POST", token: empresa.token });
   assert.equal(accepted.status, 201, JSON.stringify(accepted.data));

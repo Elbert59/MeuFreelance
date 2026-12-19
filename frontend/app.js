@@ -54,6 +54,116 @@ const rulesHtml = `<div class="card rules"><h3>Taxa, estorno e prazos</h3>
     <dt>Carteira</dt><dd>Saldo disponível pode ser sacado (simulado). Crédito de taxa só abate vagas.</dd>
   </dl>
   <p class="muted small">Protótipo: nenhum Pix real. Em produção, PSP licenciado faz o split diária/taxa.</p></div>`;
+
+// Mini contrato de prestação de serviço (modelo demonstrativo): aceite
+// explícito dos dois lados, com registro de versão/data no servidor/demo.
+// Não promete evitar processo ou vínculo trabalhista — a realidade do
+// serviço prevalece; validação de advogado é necessária antes do uso real.
+const SERVICE_CONTRACT_VERSION = "v1";
+const SERVICE_CONTRACT_CLAUSES = [
+  "Serviço eventual e autônomo, sem vínculo empregatício e sem exclusividade entre empresa e freelancer.",
+  "O freelancer pode recusar vagas e atender outras empresas; a empresa pode contratar outros profissionais.",
+  "A diária é do freelancer por inteiro. A taxa de 10% é só da empresa, por cima da diária.",
+  "Nesta demonstração, o valor fica retido de forma simulada e é liberado após a confirmação da empresa ou em 48h sem resposta.",
+  "A chegada é registrada por QR ou código de check-in de uso único.",
+  "Cancelamento, falta, estorno e crédito seguem as regras mostradas na plataforma para cada situação.",
+  "Cada parte responde pelos seus atos. A empresa mantém o local seguro e fornece EPI quando o serviço exigir.",
+  "Nota ou recibo do serviço e da taxa serão emitidos conforme o caso e a legislação aplicável.",
+  "Não combinar pagamento por fora da plataforma para este serviço.",
+  "Dados pessoais são usados só para operar o serviço, conforme a LGPD. Em disputa, a plataforma faz a mediação inicial.",
+];
+const SERVICE_CONTRACT_DISCLAIMER = "Modelo de demonstração: precisa de validação de advogado antes do uso real e não garante ausência de vínculo ou de processo trabalhista — a realidade do serviço prevalece.";
+let visibleJobs = new Map(); // vagas da tela atual (dados p/ o mini contrato)
+function serviceContractSummaryHtml(job, role) {
+  const daily = job.dailyCents ?? job.budgetCents;
+  const fee = job.feeCents ?? feeOf(daily);
+  return `<dl class="kv contract-kv">
+    <dt>Empresa</dt><dd>${esc(job.companyName || session?.user?.name || "Empresa")}</dd>
+    <dt>Serviço</dt><dd>${esc(job.title || "")}${job.category ? ` · ${esc(job.category)}` : ""}</dd>
+    <dt>Local</dt><dd>${esc(job.location || "")}</dd>
+    <dt>Diária do freelancer</dt><dd>${money(daily)} (100% para ele)</dd>
+    <dt>Taxa Meu Free</dt><dd>${money(fee)} (10%, só da empresa)</dd>
+    <dt>Total da empresa</dt><dd>${money(job.totalCents ?? daily + fee)}</dd>
+  </dl>`;
+}
+const serviceContractClausesHtml = (clauses = SERVICE_CONTRACT_CLAUSES) =>
+  `<ol class="contract-clauses">${clauses.map((c) => `<li>${esc(c)}</li>`).join("")}</ol>
+   <p class="notice warn">${esc(SERVICE_CONTRACT_DISCLAIMER)}</p>`;
+function openModal(html, labelledBy) {
+  document.querySelector(".modal-backdrop")?.remove();
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop";
+  backdrop.innerHTML = `<div class="modal card" role="dialog" aria-modal="true" aria-labelledby="${labelledBy}">${html}</div>`;
+  document.body.appendChild(backdrop);
+  return backdrop;
+}
+// Aceite: checkbox NÃO pré-marcado; Esc/clique fora/Voltar fecham sem aceitar
+// e sem perder o preenchido (o formulário continua atrás do modal).
+function openServiceContractAccept(job, role, trigger, onAccept) {
+  const backdrop = openModal(`
+    <h2 id="svcTitle">Mini contrato de prestação de serviço</h2>
+    <p class="muted small">Versão ${SERVICE_CONTRACT_VERSION} · leitura rápida, menos de 1 minuto.</p>
+    ${serviceContractSummaryHtml(job, role)}
+    <div class="contract-scroll" tabindex="0" aria-label="Cláusulas do mini contrato">
+      ${serviceContractClausesHtml()}
+    </div>
+    <label class="reason-option contract-accept">
+      <input type="checkbox" id="svcAccept" />
+      <span>Li e aceito o mini contrato</span>
+    </label>
+    <div class="row modal-actions">
+      <button class="secondary" id="svcCancel" type="button">Voltar</button>
+      <button id="svcConfirm" type="button" disabled>${role === "empresa" ? "Aceitar e continuar" : "Aceitar e enviar candidatura"}</button>
+    </div>`, "svcTitle");
+  const close = () => { backdrop.remove(); document.removeEventListener("keydown", onKey); trigger?.focus(); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector("#svcCancel").onclick = close;
+  const checkbox = backdrop.querySelector("#svcAccept");
+  const confirmBtn = backdrop.querySelector("#svcConfirm");
+  checkbox.addEventListener("change", () => { confirmBtn.disabled = !checkbox.checked; });
+  confirmBtn.onclick = async () => {
+    if (!checkbox.checked) return;
+    confirmBtn.disabled = true;
+    try { await onAccept(); close(); }
+    catch (e) { confirmBtn.disabled = false; toast(e.message); }
+  };
+  checkbox.focus();
+}
+// Consulta posterior: texto da versão aceita, dados da vaga e aceites.
+async function openAcceptedServiceContract(jobId, trigger) {
+  try {
+    const { serviceContract: sc } = await api(`/api/jobs/${jobId}/service-contract`);
+    const fmt = (iso) => iso ? new Date(iso).toLocaleString("pt-BR") : null;
+    const line = (role, label) => {
+      const a = sc.acceptances.find((x) => x.role === role && (role === "empresa" || true));
+      const mine = sc.acceptances.filter((x) => x.role === role);
+      if (!mine.length) return `<dt>${label}</dt><dd>${esc(sc.legacyNote)}</dd>`;
+      return mine.map((x) => `<dt>${label}</dt><dd>${esc(x.name)} aceitou em ${fmt(x.acceptedAt)} · versão ${esc(x.version)} · registro ${esc(String(x.contentHash).slice(0, 12))}…</dd>`).join("");
+    };
+    const backdrop = openModal(`
+      <h2 id="svcViewTitle">Contrato aceito</h2>
+      <p class="muted small">Versão ${esc(sc.version)} · modelo de demonstração.</p>
+      ${serviceContractSummaryHtml({ ...sc.snapshot, companyName: sc.snapshot.companyName }, session?.user?.role)}
+      <dl class="kv contract-kv">${line("empresa", "Empresa")}${line("freelancer", "Freelancer")}</dl>
+      <div class="contract-scroll" tabindex="0" aria-label="Cláusulas do contrato aceito">
+        ${serviceContractClausesHtml(sc.clauses)}
+      </div>
+      <div class="row modal-actions"><button id="svcClose" type="button">Fechar</button></div>`, "svcViewTitle");
+    const close = () => { backdrop.remove(); document.removeEventListener("keydown", onKey); trigger?.focus(); };
+    const onKey = (e) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", onKey);
+    backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
+    backdrop.querySelector("#svcClose").onclick = close;
+    backdrop.querySelector("#svcClose").focus();
+  } catch (e) { toast(e.message); }
+}
+function bindServiceContractButtons(panel) {
+  panel.querySelectorAll("[data-service-contract]").forEach((b) =>
+    b.onclick = () => openAcceptedServiceContract(b.dataset.serviceContract, b));
+}
+
 /* masks:start — funções puras de máscara/validação (testadas em backend/test/masks.test.js).
    O servidor continua sendo a autoridade; aqui é só UX: formatar enquanto digita
    e avisar cedo, sem travar a digitação. */
@@ -534,6 +644,7 @@ const jobFiltersActive = () => Boolean(jobFilters.q || jobFilters.category || jo
 async function panelVagas(panel, role) {
   if (role === "empresa") {
     const { jobs } = await api("/api/jobs?mine=1");
+    visibleJobs = new Map(jobs.map((j) => [j.id, j]));
     panel.innerHTML = `<div class="row spread section-head"><p class="muted count">${jobs.length} ${jobs.length === 1 ? "vaga" : "vagas"}</p>
       <button data-goto="publicar">Publicar vaga</button></div>
       <div class="grid" id="jobGrid">${jobs.map((j) => jobCard(j, role)).join("")
@@ -626,6 +737,7 @@ async function panelVagas(panel, role) {
       renderChips();
       document.getElementById("jobCount").textContent =
         `${data.total} ${data.total === 1 ? "vaga" : "vagas"}`;
+      visibleJobs = new Map(data.jobs.map((j) => [j.id, j]));
       document.getElementById("jobGrid").innerHTML = data.jobs.map((j) => jobCard(j, role)).join("")
         || `<div class="card empty">${emptyArt("search")}<h3>Nenhuma vaga encontrada</h3>
             <p>Ajuste a busca ou limpe os filtros.</p>
@@ -676,6 +788,7 @@ const jobCard = (j, role) => `<article class="card hover">
     ${role === "empresa" && j.status === "aguardando_pagamento" ? `<div class="row actions"><button data-pay-job="${esc(j.id)}">Pagar agora (simulado)</button>
       <button class="secondary" data-cancel-job="${esc(j.id)}">Cancelar sem cobrança</button></div>` : ""}
     ${role === "empresa" && j.status === "aberta" ? `<div class="row actions"><button class="secondary" data-cancel-job="${esc(j.id)}">Cancelar vaga (estorno de 100%)</button></div>` : ""}
+    ${role === "empresa" ? `<div class="row actions"><button class="secondary" data-service-contract="${esc(j.id)}">Ver contrato aceito</button></div>` : ""}
   </div>
   ${role === "empresa" && j.status === "aguardando_pagamento" ? `<p class="muted small">Ainda não publicada: confirme o pagamento simulado de <strong>${money(j.chargedCents)}</strong> para ela ficar visível. Nada foi cobrado ainda.</p>` : ""}
   ${role === "empresa" && j.payment && j.status !== "aguardando_pagamento" ? `<p class="muted small">${j.payment.status === "cancelado_sem_cobranca" ? "Cancelada antes do pagamento: nenhuma cobrança foi feita." : `Escrow (simulado): ${esc(statusLabel(j.payment.status))}${j.payment.refundedCents ? ` · estornado ${money(j.payment.refundedCents)}` : ""}`}</p>` : ""}</article>`;
@@ -702,10 +815,19 @@ function bindJobButtons(panel) {
       render();
     } catch (e) { toast(e.message); }
   });
-  panel.querySelectorAll("[data-apply]").forEach((b) => b.onclick = async () => {
-    try { await post(`/api/jobs/${b.dataset.apply}/apply`, { message: "Olá! Tenho interesse e disponibilidade para este serviço." }); toast("Candidatura enviada!"); }
-    catch (e) { toast(e.message); }
+  panel.querySelectorAll("[data-apply]").forEach((b) => b.onclick = () => {
+    const job = visibleJobs.get(b.dataset.apply);
+    if (!job) return toast("Vaga não encontrada. Recarregue a lista.");
+    openServiceContractAccept(job, "freelancer", b, async () => {
+      await post(`/api/jobs/${job.id}/apply`, {
+        message: "Olá! Tenho interesse e disponibilidade para este serviço.",
+        serviceContractAccepted: true, serviceContractVersion: SERVICE_CONTRACT_VERSION,
+      });
+      toast("Candidatura enviada com contrato aceito!");
+      render();
+    });
   });
+  bindServiceContractButtons(panel);
   panel.querySelectorAll("[data-msg]").forEach((b) => b.onclick = () => {
     localStorage.setItem("msgTo", JSON.stringify({ id: b.dataset.msg, name: b.dataset.name }));
     tab = "mensagens"; render();
@@ -726,7 +848,7 @@ async function panelPublicar(panel) {
     <label for="jBudget">Diária do freelancer (R$)</label><input id="jBudget" inputmode="numeric" autocomplete="off" placeholder="100,00" />
     <p id="feeBreakdown" class="summary-box" aria-live="polite">Informe a diária para ver a quebra: diária + taxa de 10% = total retido.</p>
     <label for="jDesc">Descrição</label><textarea id="jDesc" maxlength="2000" placeholder="Escopo, prazo e requisitos. Lembrete: check-in por QR na chegada."></textarea>
-    <button id="publishBtn" style="margin-top:16px">Continuar para o pagamento simulado</button></div>`;
+    <button id="publishBtn" style="margin-top:16px">Revisar contrato e continuar</button></div>`;
   const budgetEl = document.getElementById("jBudget");
   const updateBreakdown = () => {
     const daily = parseMoneyToCents(budgetEl.value);
@@ -744,17 +866,26 @@ async function panelPublicar(panel) {
     [document.getElementById("jDesc"), (v) => v.trim() ? "" : "Descreva o serviço."],
   ];
   publishValidators.forEach(([input, validate]) => bindValidation(input, validate));
-  document.getElementById("publishBtn").onclick = async () => {
+  document.getElementById("publishBtn").onclick = () => {
     if (!validateAll(publishValidators)) return;
-    try {
+    const dailyCents = parseMoneyToCents(budgetEl.value);
+    const draft = {
+      title: jTitle.value.trim(), category: jCategory.value.trim(), location: jLocation.value.trim(),
+      description: jDesc.value.trim(), budgetCents: dailyCents, dailyCents,
+      feeCents: feeOf(dailyCents), totalCents: dailyCents + feeOf(dailyCents),
+      companyName: session?.user?.name,
+    };
+    // Mini contrato antes do pagamento: voltar não perde o preenchido.
+    openServiceContractAccept(draft, "empresa", document.getElementById("publishBtn"), async () => {
       const { job } = await post("/api/jobs", {
-        title: jTitle.value.trim(), category: jCategory.value.trim(), location: jLocation.value.trim(),
-        description: jDesc.value.trim(), budgetCents: parseMoneyToCents(budgetEl.value),
+        title: draft.title, category: draft.category, location: draft.location,
+        description: draft.description, budgetCents: draft.budgetCents,
+        serviceContractAccepted: true, serviceContractVersion: SERVICE_CONTRACT_VERSION,
       });
       // A vaga nasce aguardando pagamento: nada é cobrado/publicado ainda.
       panelPagamento(panel, job);
       window.scrollTo({ top: 0 });
-    } catch (e) { toast(e.message); }
+    });
   };
 }
 
@@ -871,6 +1002,7 @@ async function panelCandidaturas(panel, role) {
       <button class="action-main" data-accept="${esc(a.id)}">Aceitar</button>
       <button class="secondary danger-outline" data-reject="${esc(a.id)}">Recusar</button>
       <button class="secondary" data-msg="${esc(a.freelancerId)}" data-name="${esc(a.freelancerName || "")}">Mensagem</button></div>` : ""}
+    <div class="row actions card-actions"><button class="secondary" data-service-contract="${esc(a.jobId)}">Ver contrato aceito</button></div>
     ${["pendente", "aceita"].includes(a.status) && !(role === "empresa" && a.status === "pendente")
       ? `<div class="row actions card-actions"><button class="secondary" data-msg="${esc(role === "empresa" ? a.freelancerId : a.companyId)}" data-name="${esc(role === "empresa" ? (a.freelancerName || "") : (a.companyName || ""))}">Mensagem</button></div>` : ""}
   </article>`).join("") || emptyState("inbox", "Nenhuma candidatura ainda", role === "empresa" ? "Quando um freelancer se candidatar, ele aparece aqui." : "Candidate-se a uma vaga para acompanhar aqui.", role === "empresa" ? "publicar" : "vagas", role === "empresa" ? "Publicar vaga" : "Ver vagas")}</div>`;
@@ -982,6 +1114,7 @@ async function panelContratos(panel, role) {
       ${role === "empresa" && c.status === "em_disputa" ? `<button data-dispute-withdraw="${esc(c.id)}">Retirar contestação e liberar</button>` : ""}
       ${role === "freelancer" && c.status === "em_disputa" ? `<button data-dispute-respond="${esc(c.id)}">Responder contestação</button>
         <button class="secondary" data-dispute-refund="${esc(c.id)}">Aceitar estorno</button>` : ""}
+      <button class="secondary" data-service-contract="${esc(c.jobId)}">Ver contrato aceito</button>
     </div><div class="qrbox" id="qr-${esc(c.id)}"></div></article>`).join("")
     || emptyState("doc", "Nenhum contrato ainda", role === "empresa" ? "Aceite uma candidatura para criar o primeiro contrato." : "Candidate-se a uma vaga para começar.", role === "empresa" ? "candidaturas" : "vagas", role === "empresa" ? "Ver candidaturas" : "Ver vagas")}</div>
     ${role === "freelancer" ? `<div class="card" style="margin-top:18px;max-width:640px"><h3>Check-in por QR code</h3>
@@ -994,6 +1127,7 @@ async function panelContratos(panel, role) {
       <video id="cam" playsinline style="width:100%;border-radius:12px;margin-top:12px;display:none"></video></div>` : ""}`;
 
   bindCountdowns(panel, role);
+  bindServiceContractButtons(panel);
   panel.querySelectorAll("[data-qr]").forEach((b) => b.onclick = async () => {
     try {
       const { qrSvg, token, expiresInSeconds } = await post(`/api/contracts/${b.dataset.qr}/checkin-token`);

@@ -8,7 +8,12 @@ const { db } = await import("../src/store.js");
 
 await new Promise((r) => server.listen(0, r));
 const base = `http://127.0.0.1:${server.address().port}`;
+const ACCEPT = { serviceContractAccepted: true, serviceContractVersion: "v1" };
 const call = async (path, { method = "GET", token, body } = {}) => {
+  // Candidaturas dos testes de fluxo aceitam o mini contrato (como a UI faz);
+  // os testes do contrato em si ficam em contract.test.js, sem este atalho.
+  if (method === "POST" && /\/apply$/.test(path) && body && body.serviceContractAccepted === undefined)
+    body = { ...body, ...ACCEPT };
   const res = await fetch(base + path, {
     method,
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -30,7 +35,7 @@ const login = async (email) => {
 // "aguardando_pagamento" e só fica aberta após confirmar o pagamento simulado.
 // Os testes de fluxo usam createPublishedJob (criar + pagar) para chegar ao
 // mesmo ponto de antes; os testes novos cobrem a etapa de pagamento em si.
-const createJob = (empresa, body) => call("/api/jobs", { method: "POST", token: empresa.token, body });
+const createJob = (empresa, body) => call("/api/jobs", { method: "POST", token: empresa.token, body: { ...ACCEPT, ...body } });
 const payJob = (empresa, jobId) => call(`/api/jobs/${jobId}/pay-simulated`, { method: "POST", token: empresa.token });
 async function createPublishedJob(empresa, body) {
   const created = await createJob(empresa, body);

@@ -40,6 +40,35 @@ em `docs/SECURITY.md`). Resumo:
 - Continua protótipo: dados em memória/localStorage, escrow/Pix simulados,
   sem KYC/2FA. Produção exige o checklist de `docs/SECURITY.md`.
 
+## Mini contrato de prestação de serviço (2026-12-19)
+
+Aceite explícito dos dois lados, em paridade demo × sistema real:
+
+- **Empresa**: ao preencher a vaga, antes do pagamento simulado, lê o mini
+  contrato com os dados daquela vaga e marca "Li e aceito" (nunca pré-marcado).
+  Sem aceitar, a vaga não nasce e nenhum crédito é reservado. Voltar não
+  perde o preenchido.
+- **Freelancer**: ao se candidatar, lê o mesmo contrato com os dados da vaga
+  (diária integral que recebe, taxa paga pela empresa) e aceita antes de
+  enviar. Sem aceitar, a candidatura não é enviada.
+- **Cláusulas curtas** (versão `v1`): serviço eventual e autônomo, sem
+  vínculo nem exclusividade; liberdade de recusar/atender outras empresas;
+  diária integral e taxa de 10% só da empresa; retenção simulada e liberação
+  na confirmação ou em 48h; check-in por QR/código; cancelamento, falta,
+  estorno e crédito; responsabilidades e EPI; nota/recibo conforme o caso;
+  nada de pagamento por fora; LGPD e mediação em disputa.
+- **Registro**: cada aceite guarda quem aceitou, vaga, data/hora, versão,
+  snapshot dos dados essenciais e hash do conteúdo. Aceite duplicado não
+  duplica o registro. Consulta posterior em "Ver contrato aceito" (Minhas
+  vagas, Candidaturas e Contratos), só pelas partes — terceiro recebe 404,
+  sem documento completo nem e-mail de terceiros.
+- **Vagas antigas** (seed/demo anterior): exibem "aceite não registrado (vaga
+  anterior a esta versão)" — nenhum aceite retroativo é inventado.
+- **Ressalva jurídica**: é um **modelo de demonstração**. Precisa de validação
+  de advogado antes de qualquer uso real e **não garante** ausência de
+  vínculo ou de processo trabalhista: na Justiça do Trabalho, a realidade do
+  serviço (subordinação, continuidade, exclusividade) prevalece sobre o papel.
+
 ## Teste rápido no celular (sem instalar nada)
 
 Abra o link público https://elbert59.github.io/MeuFreelance/ ou o arquivo
@@ -353,7 +382,7 @@ Contas de demonstração (senha `Demo@12345`):
 ## Testes automatizados
 
 ```bash
-npm test        # 21 testes: fluxo completo, pagamento simulado, aceite duplo, avaliações, notificações, carteira/saque, taxa de 10%, estornos, crédito, falta, 48h, disputa e busca/filtros de vagas
+npm test        # 46 testes: fluxo completo, pagamento simulado, aceite duplo, avaliações, notificações, carteira/saque, taxa de 10%, estornos, crédito, falta, 48h, disputa, busca/filtros, máscaras, segurança e mini contrato
 npm run build:demo  # regenera a demo em arquivo único a partir de frontend/ (fonte única)
 ```
 
@@ -395,11 +424,13 @@ meu-free/
 | GET | `/api/health` | público | Health check da API |
 | GET | `/api/me` | ambos | Usuário autenticado (documento mascarado) |
 | GET | `/api/jobs?q=&category=&location=&minDailyCents=&maxDailyCents=&sort=` | público | Vagas abertas com busca/filtros/ordenação (`recent` padrão, `daily_desc`, `daily_asc`); retorna `total` e facetas; parâmetro inválido = 400 |
-| POST | `/api/jobs` | empresa | Cria vaga **aguardando pagamento** (diária + taxa de 10% − crédito reservado; ainda não publicada) |
+| POST | `/api/jobs` | empresa | Cria vaga **aguardando pagamento** (diária + taxa de 10% − crédito reservado; ainda não publicada). Exige aceite do mini contrato (`serviceContractAccepted: true`, `serviceContractVersion: "v1"`), senão 400 |
 | POST | `/api/jobs/:id/pay-simulated` | empresa dona | Confirma o pagamento simulado: publica a vaga e retém o total (2ª vez = 409) |
 | GET | `/api/jobs?mine=1` | empresa | Próprias vagas em qualquer estado |
 | POST | `/api/jobs/:id/cancel` | empresa | Cancela aguardando pagamento (sem cobrança, crédito restaurado) ou vaga aberta (estorno de 100%) |
-| POST | `/api/jobs/:id/apply` | freelancer | Candidatar-se |
+| POST | `/api/jobs/:id/apply` | freelancer | Candidatar-se (exige aceite do mini contrato `v1`, senão 400) |
+| GET | `/api/jobs/:id/service-contract` | partes | Mini contrato aceito da vaga: cláusulas, snapshot e aceites (terceiro = 404) |
+| GET | `/api/contracts/:id/service-contract` | partes | Idem, a partir do contrato |
 | GET | `/api/applications` | ambos | Candidaturas do usuário |
 | POST | `/api/applications/:id/accept` | empresa | Aceita, cria contrato + escrow simulado, recusa as demais candidaturas da vaga (2º aceite = 409) |
 | POST | `/api/applications/:id/reject` | empresa dona | Recusa candidatura pendente com motivo da lista fechada e mensagem opcional (≤280); vaga segue aberta, escrow intacto, freelancer avisado e sem recandidatura à mesma vaga; outra empresa = 404, freelancer = 403, já processada = 409 |

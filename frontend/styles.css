@@ -441,3 +441,12 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
   .party-meta{font-size:12px}
   .jobs-toolbar{top:57px}
 }
+
+/* Mini contrato: cláusulas roláveis sem travar a página, aceite tocável. */
+.contract-scroll{max-height:38dvh;overflow-y:auto;border:1px solid var(--border);border-radius:12px;padding:4px 14px;margin:12px 0}
+.contract-clauses{margin:10px 0;padding-left:22px;line-height:1.5}
+.contract-clauses li{margin:8px 0}
+.contract-kv{margin:12px 0}
+.contract-accept{margin-top:4px;cursor:pointer}
+.modal-actions button{min-height:44px}
+.modal-actions button:disabled{opacity:.55;cursor:not-allowed}

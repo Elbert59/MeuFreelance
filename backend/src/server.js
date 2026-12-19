@@ -1,4 +1,5 @@
 import http from "node:http";
+import crypto from "node:crypto";
 import QRCode from "qrcode";
 import { db, audit, publicUser } from "./store.js";
 import { issueToken, verifyToken, hashPassword, verifyPassword, verifyPasswordDummy, newId, newNonce } from "./security.js";
@@ -142,7 +143,8 @@ const jobView = (job) => {
     ...partyView("company", job.companyId) };
 };
 const ownJobView = (job) => ({ ...job, companyName: db.users.get(job.companyId)?.name || "Empresa",
-  ...partyView("company", job.companyId) });
+  ...partyView("company", job.companyId),
+  serviceContract: serviceContractSummary(job.id) });
 
 // Busca/filtros de vagas: normalização sem acentos/caixa para "sao paulo"
 // encontrar "São Paulo". Parâmetros inválidos = 400 claro (nunca ignorar em
@@ -191,12 +193,95 @@ const jobFacets = (jobs) => ({
   categories: [...new Set(jobs.map((j) => j.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")),
   locations: [...new Set(jobs.map((j) => j.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")),
 });
+
+// ---------- Mini contrato de prestação de serviço (modelo demonstrativo) ----------
+// Aceite explícito dos dois lados: empresa ao criar a vaga (antes do
+// pagamento) e freelancer ao se candidatar. Cada aceite guarda versão,
+// data/hora, snapshot dos dados essenciais e hash do conteúdo aceito.
+// HONESTIDADE JURÍDICA: é um modelo de demonstração, sem validação de
+// advogado, e NÃO promete evitar processo ou vínculo trabalhista — na
+// Justiça do Trabalho, a realidade do serviço prevalece sobre o papel.
+export const SERVICE_CONTRACT_VERSION = "v1";
+export const SERVICE_CONTRACT_CLAUSES = [
+  "Serviço eventual e autônomo, sem vínculo empregatício e sem exclusividade entre empresa e freelancer.",
+  "O freelancer pode recusar vagas e atender outras empresas; a empresa pode contratar outros profissionais.",
+  "A diária é do freelancer por inteiro. A taxa de 10% é só da empresa, por cima da diária.",
+  "Nesta demonstração, o valor fica retido de forma simulada e é liberado após a confirmação da empresa ou em 48h sem resposta.",
+  "A chegada é registrada por QR ou código de check-in de uso único.",
+  "Cancelamento, falta, estorno e crédito seguem as regras mostradas na plataforma para cada situação.",
+  "Cada parte responde pelos seus atos. A empresa mantém o local seguro e fornece EPI quando o serviço exigir.",
+  "Nota ou recibo do serviço e da taxa serão emitidos conforme o caso e a legislação aplicável.",
+  "Não combinar pagamento por fora da plataforma para este serviço.",
+  "Dados pessoais são usados só para operar o serviço, conforme a LGPD. Em disputa, a plataforma faz a mediação inicial.",
+];
+const serviceContractSnapshot = (job) => ({
+  jobId: job.id, title: job.title, category: job.category, location: job.location,
+  description: job.description, companyId: job.companyId,
+  companyName: db.users.get(job.companyId)?.name || "Empresa",
+  dailyCents: job.dailyCents ?? job.budgetCents, feeCents: job.feeCents,
+  totalCents: job.totalCents,
+});
+const serviceContractHash = (snapshot) => crypto.createHash("sha256")
+  .update(JSON.stringify({ version: SERVICE_CONTRACT_VERSION, clauses: SERVICE_CONTRACT_CLAUSES, snapshot }))
+  .digest("hex");
+const acceptanceOf = (jobId, userId) =>
+  db.contractAcceptances.find((a) => a.jobId === jobId && a.userId === userId) || null;
+function recordServiceContractAcceptance(job, user) {
+  const existing = acceptanceOf(job.id, user.id);
+  if (existing) return existing; // aceite duplicado não duplica o registro
+  const snapshot = serviceContractSnapshot(job);
+  const acceptance = {
+    id: newId("sca"), jobId: job.id, userId: user.id, role: user.role, name: user.name,
+    version: SERVICE_CONTRACT_VERSION, acceptedAt: new Date().toISOString(),
+    contentHash: serviceContractHash(snapshot), snapshot,
+  };
+  db.contractAcceptances.push(acceptance);
+  audit(user.id, "service_contract.accept", job.id);
+  return acceptance;
+}
+const validServiceContractAcceptance = (body) =>
+  body?.serviceContractAccepted === true && body?.serviceContractVersion === SERVICE_CONTRACT_VERSION;
+const acceptanceView = (a) => a && ({
+  role: a.role, name: a.name, userId: a.userId, version: a.version,
+  acceptedAt: a.acceptedAt, contentHash: a.contentHash,
+});
+// Resumo para cards/listas das partes (sem expor aceite a terceiros).
+const serviceContractSummary = (jobId, freelancerId = null) => {
+  const company = db.contractAcceptances.find((a) => a.jobId === jobId && a.role === "empresa");
+  const freelancer = freelancerId ? acceptanceOf(jobId, freelancerId) : null;
+  return {
+    version: SERVICE_CONTRACT_VERSION,
+    companyAcceptedAt: company?.acceptedAt || null,
+    freelancerAcceptedAt: freelancer?.acceptedAt || null,
+  };
+};
+// Consulta do contrato aceito: só as partes. Empresa dona vê o próprio aceite
+// e o dos freelancers que se candidataram; freelancer vê o da empresa e o seu
+// (nunca o de outros candidatos, nem documento/e-mail de terceiros).
+function serviceContractView(job, viewer) {
+  const isCompany = viewer.id === job.companyId;
+  const acceptances = db.contractAcceptances
+    .filter((a) => a.jobId === job.id && (isCompany || a.role === "empresa" || a.userId === viewer.id))
+    .map(acceptanceView);
+  return {
+    version: SERVICE_CONTRACT_VERSION,
+    clauses: SERVICE_CONTRACT_CLAUSES,
+    snapshot: serviceContractSnapshot(job),
+    acceptances,
+    companyAccepted: acceptances.some((a) => a.role === "empresa"),
+    freelancerAccepted: acceptances.some((a) => a.role === "freelancer" && (isCompany || a.userId === viewer.id)),
+    legacyNote: "Aceite não registrado (vaga anterior a esta versão).",
+    disclaimer: "Modelo de demonstração: precisa de validação de advogado antes do uso real e não garante ausência de vínculo ou de processo trabalhista — a realidade do serviço prevalece.",
+  };
+}
+
 const contractView = (c) => ({
   ...c,
   jobTitle: db.jobs.get(c.jobId)?.title,
   ...partyView("company", c.companyId),
   ...partyView("freelancer", c.freelancerId),
   payment: [...db.payments.values()].find((p) => p.contractId === c.id) || null,
+  serviceContract: serviceContractSummary(c.jobId, c.freelancerId),
 });
 const paymentView = (p) => ({
   ...p,
@@ -646,6 +731,10 @@ export const server = http.createServer(async (req, res) => {
       // Teto anti-abuso/erro de digitação: diária de até R$ 100.000,00.
       if (!Number.isSafeInteger(budgetCents) || budgetCents < 100 || budgetCents > 10_000_000)
         return fail(res, 400, "Informe uma diária entre R$ 1,00 e R$ 100.000,00.", origin);
+      // Mini contrato: sem aceite explícito da versão atual, a vaga nem nasce
+      // (nenhum crédito é reservado e nada avança para o pagamento).
+      if (!validServiceContractAcceptance(body))
+        return fail(res, 400, "Leia e aceite o mini contrato de prestação de serviço para continuar.", origin);
       // Taxa de 10% sobre a diária, paga só pela empresa; freelancer recebe a
       // diária integral. A vaga nasce AGUARDANDO PAGAMENTO (não visível para
       // freelancers): só após a empresa confirmar o pagamento SIMULADO ela é
@@ -670,6 +759,7 @@ export const server = http.createServer(async (req, res) => {
         refundedCents: 0, creditGeneratedCents: 0, releasedCents: 0, feeCapturedCents: 0,
         createdAt: job.createdAt, paidAt: null, releasedAt: null, refundedAt: null, creditGeneratedAt: null, autoReleased: false };
       db.payments.set(payment.id, payment);
+      recordServiceContractAcceptance(job, user);
       audit(user.id, "job.create_awaiting_simulated_payment", job.id);
       return send(res, 201, { job: { ...ownJobView(job), payment } }, origin);
     }
@@ -753,12 +843,17 @@ export const server = http.createServer(async (req, res) => {
       if (previous)
         return fail(res, 409, "Você já se candidatou a esta vaga.", origin);
       if (rateLimited(user.id, "apply", 30)) return fail(res, 429, "Muitas candidaturas. Aguarde um minuto.", origin);
-      const { message } = await readJson(req, 10_000);
+      const applyBody = await readJson(req, 10_000);
+      const { message } = applyBody;
+      // Mini contrato: sem aceite explícito, a candidatura não é enviada.
+      if (!validServiceContractAcceptance(applyBody))
+        return fail(res, 400, "Leia e aceite o mini contrato de prestação de serviço para se candidatar.", origin);
       const cleanMessage = message === undefined || message === "" ? ""
         : textField(message, { min: 1, max: 1000, multiline: true });
       if (cleanMessage === null) return fail(res, 400, "Mensagem da candidatura inválida ou longa demais (máximo 1000 caracteres).", origin);
       const app = { id: newId("app"), jobId: job.id, companyId: job.companyId, freelancerId: user.id, message: cleanMessage, status: "pendente", closedReason: null, rejectReason: null, rejectMessage: null, rejectedAt: null, createdAt: new Date().toISOString() };
       db.applications.set(app.id, app);
+      recordServiceContractAcceptance(job, user);
       audit(user.id, "application.create", app.id);
       return send(res, 201, { application: app }, origin);
     }
@@ -767,7 +862,8 @@ export const server = http.createServer(async (req, res) => {
       const list = [...db.applications.values()]
         .filter((a) => user.role === "empresa" ? a.companyId === user.id : a.freelancerId === user.id)
         .map((a) => ({ ...a, jobTitle: db.jobs.get(a.jobId)?.title,
-          ...partyView("freelancer", a.freelancerId), ...partyView("company", a.companyId) }));
+          ...partyView("freelancer", a.freelancerId), ...partyView("company", a.companyId),
+          serviceContract: serviceContractSummary(a.jobId, a.freelancerId) }));
       return send(res, 200, { applications: list }, origin);
     }
 
@@ -832,6 +928,27 @@ export const server = http.createServer(async (req, res) => {
       audit(user.id, "application.reject", app.id);
       return send(res, 200, { application: { ...app, jobTitle: db.jobs.get(app.jobId)?.title,
         ...partyView("freelancer", app.freelancerId), ...partyView("company", app.companyId) } }, origin);
+    }
+
+
+    // Consulta do mini contrato aceito (só as partes; terceiro = 404).
+    const jobContractMatch = path.match(/^\/api\/jobs\/([^/]+)\/service-contract$/);
+    if (jobContractMatch && req.method === "GET") {
+      const job = db.jobs.get(jobContractMatch[1]);
+      const isParty = job && (job.companyId === user.id
+        || [...db.applications.values()].some((a) => a.jobId === job.id && a.freelancerId === user.id)
+        || [...db.contracts.values()].some((c) => c.jobId === job.id && c.freelancerId === user.id));
+      if (!isParty) return fail(res, 404, "Contrato não encontrado.", origin);
+      return send(res, 200, { serviceContract: serviceContractView(job, user) }, origin);
+    }
+    const contractDocMatch = path.match(/^\/api\/contracts\/([^/]+)\/service-contract$/);
+    if (contractDocMatch && req.method === "GET") {
+      const contract = db.contracts.get(contractDocMatch[1]);
+      if (!contract || (contract.companyId !== user.id && contract.freelancerId !== user.id))
+        return fail(res, 404, "Contrato não encontrado.", origin);
+      const job = db.jobs.get(contract.jobId);
+      if (!job) return fail(res, 404, "Contrato não encontrado.", origin);
+      return send(res, 200, { serviceContract: serviceContractView(job, user) }, origin);
     }
 
     // ---------- Contratos, QR check-in e pagamento ----------
