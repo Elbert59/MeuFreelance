@@ -206,11 +206,11 @@
     return { ...safe, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId) }; };
   const ownJobView = (j) => ({ ...j, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId), serviceContract: serviceContractSummary(j.id) });
 
-  // Mini contrato de prestação de serviço (modelo demonstrativo) — espelha o
-  // backend: aceite explícito dos dois lados, versão, data/hora, snapshot e
-  // hash do conteúdo. Não promete evitar processo/vínculo trabalhista.
-  const SERVICE_CONTRACT_VERSION = "v1";
-  const SERVICE_CONTRACT_CLAUSES = [
+  // Contrato de prestação de serviço — espelha o backend: aceite explícito
+  // dos dois lados, versão, data/hora, snapshot e hash do conteúdo.
+  // v2 ajustou só a apresentação; aceites v1 seguem consultáveis como v1.
+  const SERVICE_CONTRACT_VERSION = "v2";
+  const SERVICE_CONTRACT_CLAUSES_V1 = [
   "Serviço eventual e autônomo, sem vínculo empregatício e sem exclusividade entre empresa e freelancer.",
   "O freelancer pode recusar vagas e atender outras empresas; a empresa pode contratar outros profissionais.",
   "A diária é do freelancer por inteiro. A taxa de 10% é só da empresa, por cima da diária.",
@@ -222,6 +222,12 @@
   "Não combinar pagamento por fora da plataforma para este serviço.",
   "Dados pessoais são usados só para operar o serviço, conforme a LGPD. Em disputa, a plataforma faz a mediação inicial.",
   ];
+  const SERVICE_CONTRACT_CLAUSES_BY_VERSION = {
+    v1: SERVICE_CONTRACT_CLAUSES_V1,
+    v2: SERVICE_CONTRACT_CLAUSES_V1,
+  };
+  const SERVICE_CONTRACT_CLAUSES =
+    SERVICE_CONTRACT_CLAUSES_BY_VERSION[SERVICE_CONTRACT_VERSION];
   const serviceContractSnapshot = (job) => ({
     jobId: job.id, title: job.title, category: job.category, location: job.location,
     description: job.description, companyId: job.companyId,
@@ -257,7 +263,9 @@
   const serviceContractSummary = (jobId, freelancerId = null) => {
     const company = db.contractAcceptances.find((a) => a.jobId === jobId && a.role === "empresa");
     const freelancer = freelancerId ? acceptanceOf(jobId, freelancerId) : null;
-    return { version: SERVICE_CONTRACT_VERSION,
+    return { version: freelancer?.version || company?.version || SERVICE_CONTRACT_VERSION,
+      companyVersion: company?.version || null,
+      freelancerVersion: freelancer?.version || null,
       companyAcceptedAt: company?.acceptedAt || null,
       freelancerAcceptedAt: freelancer?.acceptedAt || null };
   };
@@ -267,12 +275,16 @@
       .filter((a) => a.jobId === job.id && (isCompany || a.role === "empresa" || a.userId === viewer.id))
       .map((a) => ({ role: a.role, name: a.name, userId: a.userId, version: a.version,
         acceptedAt: a.acceptedAt, contentHash: a.contentHash }));
-    return { version: SERVICE_CONTRACT_VERSION, clauses: SERVICE_CONTRACT_CLAUSES,
+    const acceptedVersions = [...new Set(acceptances.map((a) => a.version))]
+      .filter((v) => SERVICE_CONTRACT_CLAUSES_BY_VERSION[v]);
+    const versions = (acceptedVersions.length ? acceptedVersions : [SERVICE_CONTRACT_VERSION])
+      .map((version) => ({ version, clauses: SERVICE_CONTRACT_CLAUSES_BY_VERSION[version] }));
+    return { version: versions[versions.length - 1].version,
+      clauses: versions[versions.length - 1].clauses, versions,
       snapshot: serviceContractSnapshot(job), acceptances,
       companyAccepted: acceptances.some((a) => a.role === "empresa"),
       freelancerAccepted: acceptances.some((a) => a.role === "freelancer" && (isCompany || a.userId === viewer.id)),
-      legacyNote: "Aceite não registrado (vaga anterior a esta versão).",
-      disclaimer: "Modelo de demonstração: precisa de validação de advogado antes do uso real e não garante ausência de vínculo ou de processo trabalhista — a realidade do serviço prevalece." };
+      legacyNote: "Aceite não registrado (vaga anterior a esta versão)." };
   }
   const contractView = (c) => ({ ...c, jobTitle: db.jobs.find((j) => j.id === c.jobId)?.title,
     ...partyView("company", c.companyId), ...partyView("freelancer", c.freelancerId),
@@ -576,7 +588,7 @@
       if (!Number.isSafeInteger(body.budgetCents) || body.budgetCents < 100 || body.budgetCents > 10_000_000)
         return err(400, "Informe uma diária entre R$ 1,00 e R$ 100.000,00.");
       if (!validServiceContractAcceptance(body))
-        return err(400, "Leia e aceite o mini contrato de prestação de serviço para continuar.");
+        return err(400, "Leia e aceite o contrato de prestação de serviço para continuar.");
       const dailyCents = body.budgetCents;
       const feeCents = feeFor(dailyCents);
       const totalCents = dailyCents + feeCents;
@@ -652,7 +664,7 @@
         return err(409, "Sua candidatura a esta vaga foi recusada pela empresa e não é possível se candidatar novamente.");
       if (previous) return err(409, "Você já se candidatou a esta vaga.");
       if (!validServiceContractAcceptance(body))
-        return err(400, "Leia e aceite o mini contrato de prestação de serviço para se candidatar.");
+        return err(400, "Leia e aceite o contrato de prestação de serviço para se candidatar.");
       const cleanMessage = body.message === undefined || body.message === "" ? "" : textField(body.message, 1, 1000);
       if (cleanMessage === null) return err(400, "Mensagem da candidatura inválida ou longa demais (máximo 1000 caracteres).");
       const app = { id: uid("app"), jobId: job.id, companyId: job.companyId, freelancerId: me.id, message: cleanMessage, status: "pendente", closedReason: null, rejectReason: null, rejectMessage: null, rejectedAt: null, createdAt: new Date().toISOString() };

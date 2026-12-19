@@ -478,7 +478,7 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
   .jobs-toolbar{top:57px}
 }
 
-/* Mini contrato: cláusulas roláveis sem travar a página, aceite tocável. */
+/* Contrato: cláusulas roláveis sem travar a página, aceite tocável. */
 .contract-scroll{max-height:38dvh;overflow-y:auto;border:1px solid var(--border);border-radius:12px;padding:4px 14px;margin:12px 0}
 .contract-clauses{margin:10px 0;padding-left:22px;line-height:1.5}
 .contract-clauses li{margin:8px 0}
@@ -706,11 +706,11 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
     return { ...safe, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId) }; };
   const ownJobView = (j) => ({ ...j, companyName: userById(j.companyId)?.name || "Empresa", ...partyView("company", j.companyId), serviceContract: serviceContractSummary(j.id) });
 
-  // Mini contrato de prestação de serviço (modelo demonstrativo) — espelha o
-  // backend: aceite explícito dos dois lados, versão, data/hora, snapshot e
-  // hash do conteúdo. Não promete evitar processo/vínculo trabalhista.
-  const SERVICE_CONTRACT_VERSION = "v1";
-  const SERVICE_CONTRACT_CLAUSES = [
+  // Contrato de prestação de serviço — espelha o backend: aceite explícito
+  // dos dois lados, versão, data/hora, snapshot e hash do conteúdo.
+  // v2 ajustou só a apresentação; aceites v1 seguem consultáveis como v1.
+  const SERVICE_CONTRACT_VERSION = "v2";
+  const SERVICE_CONTRACT_CLAUSES_V1 = [
   "Serviço eventual e autônomo, sem vínculo empregatício e sem exclusividade entre empresa e freelancer.",
   "O freelancer pode recusar vagas e atender outras empresas; a empresa pode contratar outros profissionais.",
   "A diária é do freelancer por inteiro. A taxa de 10% é só da empresa, por cima da diária.",
@@ -722,6 +722,12 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
   "Não combinar pagamento por fora da plataforma para este serviço.",
   "Dados pessoais são usados só para operar o serviço, conforme a LGPD. Em disputa, a plataforma faz a mediação inicial.",
   ];
+  const SERVICE_CONTRACT_CLAUSES_BY_VERSION = {
+    v1: SERVICE_CONTRACT_CLAUSES_V1,
+    v2: SERVICE_CONTRACT_CLAUSES_V1,
+  };
+  const SERVICE_CONTRACT_CLAUSES =
+    SERVICE_CONTRACT_CLAUSES_BY_VERSION[SERVICE_CONTRACT_VERSION];
   const serviceContractSnapshot = (job) => ({
     jobId: job.id, title: job.title, category: job.category, location: job.location,
     description: job.description, companyId: job.companyId,
@@ -757,7 +763,9 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
   const serviceContractSummary = (jobId, freelancerId = null) => {
     const company = db.contractAcceptances.find((a) => a.jobId === jobId && a.role === "empresa");
     const freelancer = freelancerId ? acceptanceOf(jobId, freelancerId) : null;
-    return { version: SERVICE_CONTRACT_VERSION,
+    return { version: freelancer?.version || company?.version || SERVICE_CONTRACT_VERSION,
+      companyVersion: company?.version || null,
+      freelancerVersion: freelancer?.version || null,
       companyAcceptedAt: company?.acceptedAt || null,
       freelancerAcceptedAt: freelancer?.acceptedAt || null };
   };
@@ -767,12 +775,16 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
       .filter((a) => a.jobId === job.id && (isCompany || a.role === "empresa" || a.userId === viewer.id))
       .map((a) => ({ role: a.role, name: a.name, userId: a.userId, version: a.version,
         acceptedAt: a.acceptedAt, contentHash: a.contentHash }));
-    return { version: SERVICE_CONTRACT_VERSION, clauses: SERVICE_CONTRACT_CLAUSES,
+    const acceptedVersions = [...new Set(acceptances.map((a) => a.version))]
+      .filter((v) => SERVICE_CONTRACT_CLAUSES_BY_VERSION[v]);
+    const versions = (acceptedVersions.length ? acceptedVersions : [SERVICE_CONTRACT_VERSION])
+      .map((version) => ({ version, clauses: SERVICE_CONTRACT_CLAUSES_BY_VERSION[version] }));
+    return { version: versions[versions.length - 1].version,
+      clauses: versions[versions.length - 1].clauses, versions,
       snapshot: serviceContractSnapshot(job), acceptances,
       companyAccepted: acceptances.some((a) => a.role === "empresa"),
       freelancerAccepted: acceptances.some((a) => a.role === "freelancer" && (isCompany || a.userId === viewer.id)),
-      legacyNote: "Aceite não registrado (vaga anterior a esta versão).",
-      disclaimer: "Modelo de demonstração: precisa de validação de advogado antes do uso real e não garante ausência de vínculo ou de processo trabalhista — a realidade do serviço prevalece." };
+      legacyNote: "Aceite não registrado (vaga anterior a esta versão)." };
   }
   const contractView = (c) => ({ ...c, jobTitle: db.jobs.find((j) => j.id === c.jobId)?.title,
     ...partyView("company", c.companyId), ...partyView("freelancer", c.freelancerId),
@@ -1076,7 +1088,7 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
       if (!Number.isSafeInteger(body.budgetCents) || body.budgetCents < 100 || body.budgetCents > 10_000_000)
         return err(400, "Informe uma diária entre R$ 1,00 e R$ 100.000,00.");
       if (!validServiceContractAcceptance(body))
-        return err(400, "Leia e aceite o mini contrato de prestação de serviço para continuar.");
+        return err(400, "Leia e aceite o contrato de prestação de serviço para continuar.");
       const dailyCents = body.budgetCents;
       const feeCents = feeFor(dailyCents);
       const totalCents = dailyCents + feeCents;
@@ -1152,7 +1164,7 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
         return err(409, "Sua candidatura a esta vaga foi recusada pela empresa e não é possível se candidatar novamente.");
       if (previous) return err(409, "Você já se candidatou a esta vaga.");
       if (!validServiceContractAcceptance(body))
-        return err(400, "Leia e aceite o mini contrato de prestação de serviço para se candidatar.");
+        return err(400, "Leia e aceite o contrato de prestação de serviço para se candidatar.");
       const cleanMessage = body.message === undefined || body.message === "" ? "" : textField(body.message, 1, 1000);
       if (cleanMessage === null) return err(400, "Mensagem da candidatura inválida ou longa demais (máximo 1000 caracteres).");
       const app = { id: uid("app"), jobId: job.id, companyId: job.companyId, freelancerId: me.id, message: cleanMessage, status: "pendente", closedReason: null, rejectReason: null, rejectMessage: null, rejectedAt: null, createdAt: new Date().toISOString() };
@@ -1592,11 +1604,9 @@ const rulesHtml = `<div class="card rules"><h3>Taxa, estorno e prazos</h3>
   </dl>
   <p class="muted small">Protótipo: nenhum Pix real. Em produção, PSP licenciado faz o split diária/taxa.</p></div>`;
 
-// Mini contrato de prestação de serviço (modelo demonstrativo): aceite
-// explícito dos dois lados, com registro de versão/data no servidor/demo.
-// Não promete evitar processo ou vínculo trabalhista — a realidade do
-// serviço prevalece; validação de advogado é necessária antes do uso real.
-const SERVICE_CONTRACT_VERSION = "v1";
+// Contrato de prestação de serviço: aceite explícito dos dois lados, com
+// registro de versão/data no servidor/demo. v2 = só apresentação.
+const SERVICE_CONTRACT_VERSION = "v2";
 const SERVICE_CONTRACT_CLAUSES = [
   "Serviço eventual e autônomo, sem vínculo empregatício e sem exclusividade entre empresa e freelancer.",
   "O freelancer pode recusar vagas e atender outras empresas; a empresa pode contratar outros profissionais.",
@@ -1609,8 +1619,7 @@ const SERVICE_CONTRACT_CLAUSES = [
   "Não combinar pagamento por fora da plataforma para este serviço.",
   "Dados pessoais são usados só para operar o serviço, conforme a LGPD. Em disputa, a plataforma faz a mediação inicial.",
 ];
-const SERVICE_CONTRACT_DISCLAIMER = "Modelo de demonstração: precisa de validação de advogado antes do uso real e não garante ausência de vínculo ou de processo trabalhista — a realidade do serviço prevalece.";
-let visibleJobs = new Map(); // vagas da tela atual (dados p/ o mini contrato)
+let visibleJobs = new Map(); // vagas da tela atual (dados p/ o contrato)
 function serviceContractSummaryHtml(job, role) {
   const daily = job.dailyCents ?? job.budgetCents;
   const fee = job.feeCents ?? feeOf(daily);
@@ -1624,8 +1633,15 @@ function serviceContractSummaryHtml(job, role) {
   </dl>`;
 }
 const serviceContractClausesHtml = (clauses = SERVICE_CONTRACT_CLAUSES) =>
-  `<ol class="contract-clauses">${clauses.map((c) => `<li>${esc(c)}</li>`).join("")}</ol>
-   <p class="notice warn">${esc(SERVICE_CONTRACT_DISCLAIMER)}</p>`;
+  `<ol class="contract-clauses">${clauses.map((c) => `<li>${esc(c)}</li>`).join("")}</ol>`;
+// Consulta: se as partes aceitaram versões diferentes, mostra cada uma.
+const serviceContractVersionsHtml = (sc) => {
+  const versions = Array.isArray(sc.versions) && sc.versions.length
+    ? sc.versions : [{ version: sc.version, clauses: sc.clauses }];
+  if (versions.length === 1) return serviceContractClausesHtml(versions[0].clauses);
+  return versions.map((v) =>
+    `<h3>Versão ${esc(v.version)}</h3>${serviceContractClausesHtml(v.clauses)}`).join("");
+};
 function openModal(html, labelledBy) {
   document.querySelector(".modal-backdrop")?.remove();
   const backdrop = document.createElement("div");
@@ -1638,15 +1654,15 @@ function openModal(html, labelledBy) {
 // e sem perder o preenchido (o formulário continua atrás do modal).
 function openServiceContractAccept(job, role, trigger, onAccept) {
   const backdrop = openModal(`
-    <h2 id="svcTitle">Mini contrato de prestação de serviço</h2>
+    <h2 id="svcTitle">Contrato de prestação de serviço</h2>
     <p class="muted small">Versão ${SERVICE_CONTRACT_VERSION} · leitura rápida, menos de 1 minuto.</p>
     ${serviceContractSummaryHtml(job, role)}
-    <div class="contract-scroll" tabindex="0" aria-label="Cláusulas do mini contrato">
+    <div class="contract-scroll" tabindex="0" aria-label="Cláusulas do contrato">
       ${serviceContractClausesHtml()}
     </div>
     <label class="reason-option contract-accept">
       <input type="checkbox" id="svcAccept" />
-      <span>Li e aceito o mini contrato</span>
+      <span>Li e aceito o contrato</span>
     </label>
     <div class="row modal-actions">
       <button class="secondary" id="svcCancel" type="button">Voltar</button>
@@ -1681,11 +1697,13 @@ async function openAcceptedServiceContract(jobId, trigger) {
     };
     const backdrop = openModal(`
       <h2 id="svcViewTitle">Contrato aceito</h2>
-      <p class="muted small">Versão ${esc(sc.version)} · modelo de demonstração.</p>
+      <p class="muted small">${(sc.versions?.length > 1)
+        ? `Versões aceitas: ${sc.versions.map((v) => esc(v.version)).join(" e ")}.`
+        : `Versão ${esc(sc.version)}.`}</p>
       ${serviceContractSummaryHtml({ ...sc.snapshot, companyName: sc.snapshot.companyName }, session?.user?.role)}
       <dl class="kv contract-kv">${line("empresa", "Empresa")}${line("freelancer", "Freelancer")}</dl>
       <div class="contract-scroll" tabindex="0" aria-label="Cláusulas do contrato aceito">
-        ${serviceContractClausesHtml(sc.clauses)}
+        ${serviceContractVersionsHtml(sc)}
       </div>
       <div class="row modal-actions"><button id="svcClose" type="button">Fechar</button></div>`, "svcViewTitle");
     const close = () => { backdrop.remove(); document.removeEventListener("keydown", onKey); trigger?.focus(); };
@@ -2412,7 +2430,7 @@ async function panelPublicar(panel) {
       feeCents: feeOf(dailyCents), totalCents: dailyCents + feeOf(dailyCents),
       companyName: session?.user?.name,
     };
-    // Mini contrato antes do pagamento: voltar não perde o preenchido.
+    // Contrato antes do pagamento: voltar não perde o preenchido.
     openServiceContractAccept(draft, "empresa", document.getElementById("publishBtn"), async () => {
       const { job } = await post("/api/jobs", {
         title: draft.title, category: draft.category, location: draft.location,

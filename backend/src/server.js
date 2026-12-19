@@ -194,15 +194,16 @@ const jobFacets = (jobs) => ({
   locations: [...new Set(jobs.map((j) => j.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")),
 });
 
-// ---------- Mini contrato de prestação de serviço (modelo demonstrativo) ----------
+// ---------- Contrato de prestação de serviço ----------
 // Aceite explícito dos dois lados: empresa ao criar a vaga (antes do
 // pagamento) e freelancer ao se candidatar. Cada aceite guarda versão,
 // data/hora, snapshot dos dados essenciais e hash do conteúdo aceito.
-// HONESTIDADE JURÍDICA: é um modelo de demonstração, sem validação de
-// advogado, e NÃO promete evitar processo ou vínculo trabalhista — na
-// Justiça do Trabalho, a realidade do serviço prevalece sobre o papel.
-export const SERVICE_CONTRACT_VERSION = "v1";
-export const SERVICE_CONTRACT_CLAUSES = [
+// A ressalva jurídica do modelo fica registrada no README (fora da interface).
+// A v1 foi a primeira versão publicada; a v2 apenas ajustou a apresentação
+// (nome do contrato e remoção do aviso da tela), sem mudar as cláusulas.
+// Aceites antigos continuam consultáveis na versão em que foram feitos.
+export const SERVICE_CONTRACT_VERSION = "v2";
+const SERVICE_CONTRACT_CLAUSES_V1 = [
   "Serviço eventual e autônomo, sem vínculo empregatício e sem exclusividade entre empresa e freelancer.",
   "O freelancer pode recusar vagas e atender outras empresas; a empresa pode contratar outros profissionais.",
   "A diária é do freelancer por inteiro. A taxa de 10% é só da empresa, por cima da diária.",
@@ -214,6 +215,12 @@ export const SERVICE_CONTRACT_CLAUSES = [
   "Não combinar pagamento por fora da plataforma para este serviço.",
   "Dados pessoais são usados só para operar o serviço, conforme a LGPD. Em disputa, a plataforma faz a mediação inicial.",
 ];
+export const SERVICE_CONTRACT_CLAUSES_BY_VERSION = {
+  v1: SERVICE_CONTRACT_CLAUSES_V1,
+  v2: SERVICE_CONTRACT_CLAUSES_V1,
+};
+export const SERVICE_CONTRACT_CLAUSES =
+  SERVICE_CONTRACT_CLAUSES_BY_VERSION[SERVICE_CONTRACT_VERSION];
 const serviceContractSnapshot = (job) => ({
   jobId: job.id, title: job.title, category: job.category, location: job.location,
   description: job.description, companyId: job.companyId,
@@ -250,7 +257,9 @@ const serviceContractSummary = (jobId, freelancerId = null) => {
   const company = db.contractAcceptances.find((a) => a.jobId === jobId && a.role === "empresa");
   const freelancer = freelancerId ? acceptanceOf(jobId, freelancerId) : null;
   return {
-    version: SERVICE_CONTRACT_VERSION,
+    version: freelancer?.version || company?.version || SERVICE_CONTRACT_VERSION,
+    companyVersion: company?.version || null,
+    freelancerVersion: freelancer?.version || null,
     companyAcceptedAt: company?.acceptedAt || null,
     freelancerAcceptedAt: freelancer?.acceptedAt || null,
   };
@@ -263,15 +272,21 @@ function serviceContractView(job, viewer) {
   const acceptances = db.contractAcceptances
     .filter((a) => a.jobId === job.id && (isCompany || a.role === "empresa" || a.userId === viewer.id))
     .map(acceptanceView);
+  // Consulta fiel à versão aceita: aceites antigos (v1) mostram o texto da
+  // v1; se as partes aceitaram versões diferentes, cada versão vai separada.
+  const acceptedVersions = [...new Set(acceptances.map((a) => a.version))]
+    .filter((v) => SERVICE_CONTRACT_CLAUSES_BY_VERSION[v]);
+  const versions = (acceptedVersions.length ? acceptedVersions : [SERVICE_CONTRACT_VERSION])
+    .map((version) => ({ version, clauses: SERVICE_CONTRACT_CLAUSES_BY_VERSION[version] }));
   return {
-    version: SERVICE_CONTRACT_VERSION,
-    clauses: SERVICE_CONTRACT_CLAUSES,
+    version: versions[versions.length - 1].version,
+    clauses: versions[versions.length - 1].clauses,
+    versions,
     snapshot: serviceContractSnapshot(job),
     acceptances,
     companyAccepted: acceptances.some((a) => a.role === "empresa"),
     freelancerAccepted: acceptances.some((a) => a.role === "freelancer" && (isCompany || a.userId === viewer.id)),
     legacyNote: "Aceite não registrado (vaga anterior a esta versão).",
-    disclaimer: "Modelo de demonstração: precisa de validação de advogado antes do uso real e não garante ausência de vínculo ou de processo trabalhista — a realidade do serviço prevalece.",
   };
 }
 
@@ -731,10 +746,10 @@ export const server = http.createServer(async (req, res) => {
       // Teto anti-abuso/erro de digitação: diária de até R$ 100.000,00.
       if (!Number.isSafeInteger(budgetCents) || budgetCents < 100 || budgetCents > 10_000_000)
         return fail(res, 400, "Informe uma diária entre R$ 1,00 e R$ 100.000,00.", origin);
-      // Mini contrato: sem aceite explícito da versão atual, a vaga nem nasce
+      // Contrato: sem aceite explícito da versão atual, a vaga nem nasce
       // (nenhum crédito é reservado e nada avança para o pagamento).
       if (!validServiceContractAcceptance(body))
-        return fail(res, 400, "Leia e aceite o mini contrato de prestação de serviço para continuar.", origin);
+        return fail(res, 400, "Leia e aceite o contrato de prestação de serviço para continuar.", origin);
       // Taxa de 10% sobre a diária, paga só pela empresa; freelancer recebe a
       // diária integral. A vaga nasce AGUARDANDO PAGAMENTO (não visível para
       // freelancers): só após a empresa confirmar o pagamento SIMULADO ela é
@@ -845,9 +860,9 @@ export const server = http.createServer(async (req, res) => {
       if (rateLimited(user.id, "apply", 30)) return fail(res, 429, "Muitas candidaturas. Aguarde um minuto.", origin);
       const applyBody = await readJson(req, 10_000);
       const { message } = applyBody;
-      // Mini contrato: sem aceite explícito, a candidatura não é enviada.
+      // Contrato: sem aceite explícito, a candidatura não é enviada.
       if (!validServiceContractAcceptance(applyBody))
-        return fail(res, 400, "Leia e aceite o mini contrato de prestação de serviço para se candidatar.", origin);
+        return fail(res, 400, "Leia e aceite o contrato de prestação de serviço para se candidatar.", origin);
       const cleanMessage = message === undefined || message === "" ? ""
         : textField(message, { min: 1, max: 1000, multiline: true });
       if (cleanMessage === null) return fail(res, 400, "Mensagem da candidatura inválida ou longa demais (máximo 1000 caracteres).", origin);
@@ -931,7 +946,7 @@ export const server = http.createServer(async (req, res) => {
     }
 
 
-    // Consulta do mini contrato aceito (só as partes; terceiro = 404).
+    // Consulta do contrato aceito (só as partes; terceiro = 404).
     const jobContractMatch = path.match(/^\/api\/jobs\/([^/]+)\/service-contract$/);
     if (jobContractMatch && req.method === "GET") {
       const job = db.jobs.get(jobContractMatch[1]);

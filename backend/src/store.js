@@ -13,7 +13,7 @@ export const db = {
   withdrawals: [],        // saques SIMULADOS da carteira (sem Pix real)
   messages: [],
   reviews: [],            // avaliações pós-conclusão (1 por parte por contrato)
-  contractAcceptances: [], // aceites do mini contrato (empresa/freelancer, por vaga)
+  contractAcceptances: [], // aceites do contrato (empresa/freelancer, por vaga)
   readNotifications: new Map(), // userId -> Set de ids de notificações lidas
   checkinNonces: new Map(), // nonce -> { contractId, freelancerId, usedAt }
   audit: [],

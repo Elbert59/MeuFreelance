@@ -8,9 +8,9 @@ const { db } = await import("../src/store.js");
 
 await new Promise((r) => server.listen(0, r));
 const base = `http://127.0.0.1:${server.address().port}`;
-const ACCEPT = { serviceContractAccepted: true, serviceContractVersion: "v1" };
+const ACCEPT = { serviceContractAccepted: true, serviceContractVersion: "v2" };
 const call = async (path, { method = "GET", token, body } = {}) => {
-  // Candidaturas dos testes de fluxo aceitam o mini contrato (como a UI faz);
+  // Candidaturas dos testes de fluxo aceitam o contrato (como a UI faz);
   // os testes do contrato em si ficam em contract.test.js, sem este atalho.
   if (method === "POST" && /\/apply$/.test(path) && body && body.serviceContractAccepted === undefined)
     body = { ...body, ...ACCEPT };

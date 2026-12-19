@@ -55,11 +55,9 @@ const rulesHtml = `<div class="card rules"><h3>Taxa, estorno e prazos</h3>
   </dl>
   <p class="muted small">Protótipo: nenhum Pix real. Em produção, PSP licenciado faz o split diária/taxa.</p></div>`;
 
-// Mini contrato de prestação de serviço (modelo demonstrativo): aceite
-// explícito dos dois lados, com registro de versão/data no servidor/demo.
-// Não promete evitar processo ou vínculo trabalhista — a realidade do
-// serviço prevalece; validação de advogado é necessária antes do uso real.
-const SERVICE_CONTRACT_VERSION = "v1";
+// Contrato de prestação de serviço: aceite explícito dos dois lados, com
+// registro de versão/data no servidor/demo. v2 = só apresentação.
+const SERVICE_CONTRACT_VERSION = "v2";
 const SERVICE_CONTRACT_CLAUSES = [
   "Serviço eventual e autônomo, sem vínculo empregatício e sem exclusividade entre empresa e freelancer.",
   "O freelancer pode recusar vagas e atender outras empresas; a empresa pode contratar outros profissionais.",
@@ -72,8 +70,7 @@ const SERVICE_CONTRACT_CLAUSES = [
   "Não combinar pagamento por fora da plataforma para este serviço.",
   "Dados pessoais são usados só para operar o serviço, conforme a LGPD. Em disputa, a plataforma faz a mediação inicial.",
 ];
-const SERVICE_CONTRACT_DISCLAIMER = "Modelo de demonstração: precisa de validação de advogado antes do uso real e não garante ausência de vínculo ou de processo trabalhista — a realidade do serviço prevalece.";
-let visibleJobs = new Map(); // vagas da tela atual (dados p/ o mini contrato)
+let visibleJobs = new Map(); // vagas da tela atual (dados p/ o contrato)
 function serviceContractSummaryHtml(job, role) {
   const daily = job.dailyCents ?? job.budgetCents;
   const fee = job.feeCents ?? feeOf(daily);
@@ -87,8 +84,15 @@ function serviceContractSummaryHtml(job, role) {
   </dl>`;
 }
 const serviceContractClausesHtml = (clauses = SERVICE_CONTRACT_CLAUSES) =>
-  `<ol class="contract-clauses">${clauses.map((c) => `<li>${esc(c)}</li>`).join("")}</ol>
-   <p class="notice warn">${esc(SERVICE_CONTRACT_DISCLAIMER)}</p>`;
+  `<ol class="contract-clauses">${clauses.map((c) => `<li>${esc(c)}</li>`).join("")}</ol>`;
+// Consulta: se as partes aceitaram versões diferentes, mostra cada uma.
+const serviceContractVersionsHtml = (sc) => {
+  const versions = Array.isArray(sc.versions) && sc.versions.length
+    ? sc.versions : [{ version: sc.version, clauses: sc.clauses }];
+  if (versions.length === 1) return serviceContractClausesHtml(versions[0].clauses);
+  return versions.map((v) =>
+    `<h3>Versão ${esc(v.version)}</h3>${serviceContractClausesHtml(v.clauses)}`).join("");
+};
 function openModal(html, labelledBy) {
   document.querySelector(".modal-backdrop")?.remove();
   const backdrop = document.createElement("div");
@@ -101,15 +105,15 @@ function openModal(html, labelledBy) {
 // e sem perder o preenchido (o formulário continua atrás do modal).
 function openServiceContractAccept(job, role, trigger, onAccept) {
   const backdrop = openModal(`
-    <h2 id="svcTitle">Mini contrato de prestação de serviço</h2>
+    <h2 id="svcTitle">Contrato de prestação de serviço</h2>
     <p class="muted small">Versão ${SERVICE_CONTRACT_VERSION} · leitura rápida, menos de 1 minuto.</p>
     ${serviceContractSummaryHtml(job, role)}
-    <div class="contract-scroll" tabindex="0" aria-label="Cláusulas do mini contrato">
+    <div class="contract-scroll" tabindex="0" aria-label="Cláusulas do contrato">
       ${serviceContractClausesHtml()}
     </div>
     <label class="reason-option contract-accept">
       <input type="checkbox" id="svcAccept" />
-      <span>Li e aceito o mini contrato</span>
+      <span>Li e aceito o contrato</span>
     </label>
     <div class="row modal-actions">
       <button class="secondary" id="svcCancel" type="button">Voltar</button>
@@ -144,11 +148,13 @@ async function openAcceptedServiceContract(jobId, trigger) {
     };
     const backdrop = openModal(`
       <h2 id="svcViewTitle">Contrato aceito</h2>
-      <p class="muted small">Versão ${esc(sc.version)} · modelo de demonstração.</p>
+      <p class="muted small">${(sc.versions?.length > 1)
+        ? `Versões aceitas: ${sc.versions.map((v) => esc(v.version)).join(" e ")}.`
+        : `Versão ${esc(sc.version)}.`}</p>
       ${serviceContractSummaryHtml({ ...sc.snapshot, companyName: sc.snapshot.companyName }, session?.user?.role)}
       <dl class="kv contract-kv">${line("empresa", "Empresa")}${line("freelancer", "Freelancer")}</dl>
       <div class="contract-scroll" tabindex="0" aria-label="Cláusulas do contrato aceito">
-        ${serviceContractClausesHtml(sc.clauses)}
+        ${serviceContractVersionsHtml(sc)}
       </div>
       <div class="row modal-actions"><button id="svcClose" type="button">Fechar</button></div>`, "svcViewTitle");
     const close = () => { backdrop.remove(); document.removeEventListener("keydown", onKey); trigger?.focus(); };
@@ -875,7 +881,7 @@ async function panelPublicar(panel) {
       feeCents: feeOf(dailyCents), totalCents: dailyCents + feeOf(dailyCents),
       companyName: session?.user?.name,
     };
-    // Mini contrato antes do pagamento: voltar não perde o preenchido.
+    // Contrato antes do pagamento: voltar não perde o preenchido.
     openServiceContractAccept(draft, "empresa", document.getElementById("publishBtn"), async () => {
       const { job } = await post("/api/jobs", {
         title: draft.title, category: draft.category, location: draft.location,
