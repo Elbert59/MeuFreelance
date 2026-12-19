@@ -2,12 +2,14 @@
   "name": "meu-free",
   "private": true,
   "version": "0.1.0",
-  "description": "MVP de marketplace de freelancers com check-in por QR code (frontend e backend separados)",
+  "description": "Meu Free — página oficial de lançamento em Maringá/PR + app interno estruturado para o backend (frontend e backend separados)",
   "scripts": {
     "dev": "node backend/src/server.js & node frontend/server.mjs",
     "start:api": "node backend/src/server.js",
     "start:web": "node frontend/server.mjs",
-    "test": "node --test backend/test/api.test.js backend/test/masks.test.js backend/test/security.test.js backend/test/contract.test.js",
-    "build:demo": "node scripts/build-demo.mjs"
+    "test": "node --test backend/test/api.test.js backend/test/masks.test.js backend/test/security.test.js backend/test/contract.test.js backend/test/launch.test.js",
+    "build:demo": "node scripts/build-demo.mjs",
+    "build:official": "node scripts/build-official.mjs",
+    "build": "npm run build:official && npm run build:demo"
   }
 }

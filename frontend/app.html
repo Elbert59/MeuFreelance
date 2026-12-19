@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Meu Free — app interno (desenvolvimento)</title>
+  <meta name="theme-color" content="#2456e6" />
+  <meta name="referrer" content="no-referrer" />
+  <!-- App interno atrás de flag: NÃO é a página oficial (frontend/index.html).
+       Em desenvolvimento consome a API local; em produção, a origem da API
+       entra no connect-src e em frontend/config.js (apiBaseUrl). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' http://localhost:3333 http://127.0.0.1:3333; object-src 'none'; base-uri 'none'; form-action 'self'" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="icon" type="image/png" sizes="180x180" href="favicon.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="favicon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">MF</span><span>Meu <strong>Free</strong></span></div>
+    <nav id="topNav"></nav>
+  </header>
+  <main id="app" class="container"></main>
+  <footer class="footer">Meu Free · protótipo · pagamentos simulados · não use dados reais</footer>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script>
+    // Override de desenvolvimento: liga o app interno contra a API local.
+    // A página oficial não define override e permanece em modo lançamento.
+    window.__MEU_FREE_CONFIG_OVERRIDE__ = {
+      mode: "app",
+      apiBaseUrl: "http://localhost:3333",
+      features: { cadastro: true, pagamentos: true, appInterno: true },
+    };
+  </script>
+  <script src="config.js"></script>
+  <script src="api-client.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

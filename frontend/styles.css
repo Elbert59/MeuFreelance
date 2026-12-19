@@ -111,8 +111,8 @@ button:disabled{opacity:.55;cursor:not-allowed;transform:none}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.spread{justify-content:space-between}
 .form-card{max-width:640px}
 .auth-card{scroll-margin-top:76px}
-.demo-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.demo-actions button{white-space:normal}
+.alt-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.alt-actions button{white-space:normal}
 #authBtn{width:100%}
 .form-card>button{width:100%}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#e9eef8;padding:5px;border-radius:14px}
@@ -207,7 +207,7 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
   .step strong{font-size:12px}
   .step span{display:none}
   .trust b{font-size:13px}
-  .demo-actions{grid-template-columns:1fr}
+  .alt-actions{grid-template-columns:1fr}
   #toast{bottom:96px}
   .navwho .who{display:none}
   .tabs{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
@@ -450,3 +450,15 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
 .contract-accept{margin-top:4px;cursor:pointer}
 .modal-actions button{min-height:44px}
 .modal-actions button:disabled{opacity:.55;cursor:not-allowed}
+
+/* Página oficial de lançamento */
+.btn-link{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:12px 18px;
+  border-radius:14px;background:var(--brand);color:#fff;font-weight:800;font-size:15.5px;
+  text-decoration:none;text-align:center;white-space:normal}
+.btn-link.secondary{background:#fff;color:var(--brand-dark);border:1px solid var(--border)}
+.btn-link:hover{filter:brightness(1.06)}
+.launch-note{margin-top:14px;max-width:34em}
+.launch-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap);margin-top:clamp(18px,3vw,32px)}
+.launch-grid .card p{color:var(--muted);margin:0}
+.footer a{color:var(--brand-dark);font-weight:650}
+@media (max-width:760px){.launch-grid{grid-template-columns:1fr}}

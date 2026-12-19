@@ -1,13 +1,12 @@
-// Meu Free — frontend (SPA sem framework para o MVP). FONTE ÚNICA da interface:
-// este arquivo roda no frontend separado (consome a API real em /backend) e,
-// embutido por scripts/build-demo.mjs, na demo em arquivo único (mock local).
-// Em produção: migrar para React/Next ou Vue/Nuxt mantendo o mesmo contrato de API,
-// token em cookie httpOnly+Secure+SameSite (em vez de localStorage) e CSP restritiva.
-const DEMO = window.__MEU_FREE_DEMO__ === true; // true só na demo em arquivo único
-// Base da API: só localhost é aceito do armazenamento local — um valor
-// adulterado nunca pode apontar o token/senha para um servidor de terceiro.
-const storedApi = localStorage.getItem("apiBase") || "";
-const API = /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(storedApi) ? storedApi : "http://localhost:3333";
+// Meu Free — app interno (SPA sem framework). NÃO é a página oficial:
+// a página pública de lançamento é frontend/launch.js. Este app fica atrás
+// das flags de frontend/config.js, pronto para ligar ao backend depois, e
+// roda em desenvolvimento (frontend/app.html, API local) e na demo de
+// desenvolvimento em arquivo único (scripts/build-demo.mjs, mock local).
+// Em produção: token em cookie httpOnly+Secure+SameSite (em vez de
+// localStorage) e CSP restritiva com a origem da API.
+const CONFIG = window.MEU_FREE_CONFIG || {};
+const DEMO = window.__MEU_FREE_DEMO__ === true; // true só na demo de desenvolvimento
 const app = document.getElementById("app");
 const topNav = document.getElementById("topNav");
 function readStored(key) { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; } }
@@ -16,6 +15,13 @@ function validSession(s) {
     && typeof s.user.name === "string" && ["empresa", "freelancer"].includes(s.user.role) ? s : null;
 }
 let session = validSession(readStored("session"));
+// Toda chamada ao backend passa pelo cliente isolado (frontend/api-client.js).
+// Na demo de desenvolvimento o mock intercepta fetch com caminho relativo.
+const apiClient = window.MeuFreeApi.createClient({
+  apiBaseUrl: DEMO ? "" : CONFIG.apiBaseUrl,
+  allowRelative: DEMO,
+  getToken: () => session?.token || null,
+});
 // Câmera do leitor de QR: stream global para poder desligar ao trocar de aba/sair.
 let camStream = null;
 let camScanSeq = 0;
@@ -387,16 +393,8 @@ function toast(text) {
   el.textContent = text; el.classList.add("show");
   setTimeout(() => el.classList.remove("show"), 3400);
 }
-async function api(path, options = {}) {
-  const res = await fetch(`${API}${path}`, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}) },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Erro ${res.status}. A API está rodando em ${API}?`);
-  return data;
-}
-const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
+const api = (path, options) => apiClient.request(path, options);
+const post = (path, body) => apiClient.post(path, body);
 
 function renderNav() {
   topNav.innerHTML = session
@@ -465,7 +463,7 @@ function viewAuth() {
       </div>
       <hr style="border:0;border-top:1px solid var(--border);margin:20px 0" />
       <p class="muted" style="font-size:13px;margin:0 0 10px">Contas de demonstração (senha <code>Demo@12345</code>):</p>
-      <div class="demo-actions">
+      <div class="alt-actions">
         <button class="secondary" data-demo="empresa@demo.com">Entrar como empresa</button>
         <button class="secondary" data-demo="freelancer@demo.com">Entrar como freelancer</button>
       </div>
@@ -1502,6 +1500,16 @@ document.addEventListener("click", (e) => {
   tab = b.dataset.emptyGoto; render(); window.scrollTo({ top: 0 });
 });
 function render() {
+  // App interno desligado por flag: sem backend em produção, nada de
+  // login/cadastro exposto. A página oficial é frontend/launch.js.
+  if (!DEMO && !CONFIG.features?.appInterno) {
+    topNav.innerHTML = `<span class="badge teal">Lançamento em ${esc(CONFIG.city || "Maringá")}/${esc(CONFIG.state || "PR")}</span>`;
+    app.innerHTML = `<div class="card empty"><h2>Em breve em ${esc(CONFIG.city || "Maringá")}/${esc(CONFIG.state || "PR")}</h2>
+      <p>Estamos preparando o lançamento. Fale com a gente pelo WhatsApp
+      <a href="https://wa.me/${esc(String(CONFIG.contacts?.whatsappNumber || "").replace(/\D/g, ""))}" target="_blank" rel="noopener">${esc(CONFIG.contacts?.whatsappDisplay || "")}</a>
+      ou pelo e-mail <a href="mailto:${esc(CONFIG.contacts?.email || "")}">${esc(CONFIG.contacts?.email || "")}</a>.</p></div>`;
+    return;
+  }
   stopCamera();
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
   document.body.classList.remove("paying");

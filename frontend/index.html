@@ -3,36 +3,39 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meu Free — empresas e freelancers com check-in por QR</title>
-  <meta name="description" content="Meu Free: freelancer recebe 100% da diária; taxa de 10% só da empresa. Pagamento retido (escrow simulado) e check-in por código de uso único. Demonstração — não use dados reais." />
+  <title>Meu Free — lançamento em Maringá/PR | Freelancer recebe 100% da diária</title>
+  <meta name="description" content="Meu Free chega a Maringá/PR: freelancer recebe 100% da diária e a taxa de 10% é só da empresa. Entre para a lista de interesse pelo WhatsApp." />
   <meta name="theme-color" content="#2456e6" />
   <meta name="referrer" content="no-referrer" />
-  <!-- CSP: só recursos próprios; API local em dev; foto/QR como data:/blob:.
-       A demo em arquivo único troca esta linha por uma ainda mais fechada
-       (scripts/estilos inline do próprio arquivo, connect-src 'none'). -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' http://localhost:3333 http://127.0.0.1:3333; object-src 'none'; base-uri 'none'; form-action 'self'" />
+  <!-- CSP da página oficial: só recursos próprios e NENHUMA conexão de rede
+       (connect-src 'none'). Os botões de contato são links de navegação
+       (wa.me/mailto), não chamadas de rede da página. Quando o backend subir,
+       incluir a origem da API no connect-src (ver frontend/config.js). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="pt_BR" />
   <meta property="og:site_name" content="Meu Free" />
-  <meta property="og:title" content="Meu Free — empresas e freelancers com check-in por QR" />
-  <meta property="og:description" content="Freelancer recebe 100% da diária; taxa só da empresa. Pagamento retido (escrow simulado) e check-in por código de uso único. Demonstração interativa." />
+  <meta property="og:title" content="Meu Free — lançamento em Maringá/PR" />
+  <meta property="og:description" content="Freelancer recebe 100% da diária; taxa de 10% só da empresa. Lançamento em Maringá/PR — entre para a lista de interesse." />
   <meta property="og:url" content="https://elbert59.github.io/MeuFreelance/" />
   <meta property="og:image" content="https://elbert59.github.io/MeuFreelance/og-meu-free.png" />
   <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Meu Free — freelancer recebe 100% da diária; taxa só da empresa. Demonstração." />
+  <meta property="og:image:alt" content="Meu Free — freelancer recebe 100% da diária; taxa só da empresa. Lançamento em Maringá/PR." />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Meu Free — empresas e freelancers com check-in por QR" />
-  <meta name="twitter:description" content="Freelancer recebe 100% da diária; taxa só da empresa. Pagamento retido (escrow simulado) e check-in por código de uso único. Demonstração interativa." />
+  <meta name="twitter:title" content="Meu Free — lançamento em Maringá/PR" />
+  <meta name="twitter:description" content="Freelancer recebe 100% da diária; taxa de 10% só da empresa. Lançamento em Maringá/PR — entre para a lista de interesse." />
   <meta name="twitter:image" content="https://elbert59.github.io/MeuFreelance/og-meu-free.png" />
-  <meta name="twitter:image:alt" content="Meu Free — freelancer recebe 100% da diária; taxa só da empresa. Demonstração." />
+  <meta name="twitter:image:alt" content="Meu Free — freelancer recebe 100% da diária; taxa só da empresa. Lançamento em Maringá/PR." />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="icon" type="image/png" sizes="180x180" href="favicon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="favicon.png" />
-  <!-- Fonte única da interface: esta casca + styles.css + app.js servem o
-       frontend separado; scripts/build-demo.mjs embute CSS/JS/mock e gera a
-       demo em arquivo único (index.html da raiz). Não edite as cópias geradas. -->
+  <!-- Página oficial de lançamento: esta casca + styles.css + config.js +
+       launch.js. scripts/build-official.mjs embute tudo e gera o index.html
+       da raiz (o que o GitHub Pages serve). O app interno fica em app.html,
+       atrás das flags de config.js, pronto para ligar ao backend depois.
+       Não edite a cópia gerada da raiz. -->
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -41,8 +44,11 @@
     <nav id="topNav"></nav>
   </header>
   <main id="app" class="container"></main>
-  <footer class="footer">Meu Free · protótipo · pagamentos simulados · não use dados reais</footer>
+  <footer class="footer">Meu Free · lançamento em Maringá/PR ·
+    WhatsApp <a href="https://wa.me/5544988553012" target="_blank" rel="noopener">(44) 98855-3012</a> ·
+    <a href="mailto:elbertfigueiredo59@gmail.com">elbertfigueiredo59@gmail.com</a> · © 2026</footer>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="launch.js"></script>
 </body>
 </html>

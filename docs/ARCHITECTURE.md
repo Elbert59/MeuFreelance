@@ -52,8 +52,14 @@ Freelancer marca concluído (checkout) ─► Empresa confirma em 48h ─► Di�
 
 O projeto vive no repositório público `Elbert59/MeuFreelance` (branch `main`;
 o projeto anterior está preservado na branch `backup-projeto-anterior`) e a
-demo é servida pelo GitHub Pages a partir do `index.html` da raiz:
-https://elbert59.github.io/MeuFreelance/
+**página oficial de lançamento em Maringá/PR** é servida pelo GitHub Pages a
+partir do `index.html` da raiz: https://elbert59.github.io/MeuFreelance/
+Ela não tem backend: capta interesse pelos contatos oficiais. O app interno
+(`frontend/app.html` + `app.js`) fica atrás das flags de
+`frontend/config.js`, com cliente de API isolado (`frontend/api-client.js`),
+pronto para ligar ao backend de produção; a demo de desenvolvimento
+(`frontend/demo.html`) não é servida na página pública.
 
-Antes de publicar, regenere a demo (`npm run build:demo`) e rode `npm test`.
+Antes de publicar, regenere a página oficial (`npm run build:official`) e
+rode `npm test`.
 O `.gitignore` já exclui `node_modules/` e `.env`. Nunca versione segredos reais.

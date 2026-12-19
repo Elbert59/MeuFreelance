@@ -1,17 +1,50 @@
-# Meu Free — MVP de marketplace de freelancers
+# Meu Free — lançamento em Maringá/PR
 
-Protótipo funcional para testes de layout e fluxo: empresa (CNPJ) publica vagas,
-freelancer (CPF ou CNPJ) se candidata, o pagamento fica retido (escrow **simulado**),
-o serviço só começa após **check-in por QR code de uso único** e a diária é liberada
-quando a empresa confirma a conclusão (ou automaticamente após 48h).
+**Página oficial:** https://elbert59.github.io/MeuFreelance/ — página de
+lançamento e captação de interesse em **Maringá/PR**, com contatos oficiais
+(WhatsApp (44) 98855-3012 e elbertfigueiredo59@gmail.com). Os botões
+"Quero contratar" e "Quero trabalhar" e a lista de interesse abrem o WhatsApp
+do visitante com mensagem pronta por perfil; **nada é enviado para servidor
+nenhum** e nenhum documento, senha ou pagamento é coletado.
 
-**Taxa da plataforma: 10% sobre a diária, paga só pela empresa** — o freelancer
-recebe a diária integral. Ex.: diária de R$ 100 → taxa de R$ 10 → empresa paga
-R$ 110. Ao criar a vaga, a empresa confirma o **pagamento simulado** (tela de
-Pix fictício) e só então a vaga é publicada, com o total retido em escrow simulado.
+> ⚠️ Ainda **não há backend em produção**: ninguém se cadastra, contrata ou
+> paga pela página oficial. Ela apresenta o produto e capta interesse até o
+> lançamento. O app interno completo (empresa CNPJ publica vaga, freelancer
+> CPF/CNPJ se candidata, check-in por QR, contrato com aceite dos dois lados,
+> taxa de 10% só da empresa com diária integral do freelancer) está preservado
+> no código, atrás das flags de `frontend/config.js`, pronto para ligar ao
+> backend depois. A demo de desenvolvimento (`frontend/demo.html`) continua no
+> repositório só como referência de teste de fluxo — **não é a página pública**.
 
-> ⚠️ Não é produção: dados em memória (somem ao reiniciar), pagamentos simulados,
-> sem KYC real. Veja `docs/SECURITY.md` para o caminho de produção.
+## Estrutura pronta para o backend
+
+- `frontend/config.js` — configuração única: `mode: "lancamento"`,
+  `apiBaseUrl: ""`, cidade/estado, contatos oficiais e feature flags
+  (`cadastro`, `pagamentos`, `appInterno`) desligadas.
+- `frontend/launch.js` — página oficial de lançamento (o que o visitante vê).
+- `frontend/api-client.js` — cliente de API isolado; o app interno só fala
+  com o backend por ele. Base só da configuração (HTTPS ou localhost em dev),
+  nunca de armazenamento local/URL.
+- `frontend/app.html` + `frontend/app.js` — app interno preservado, atrás de
+  flag; em desenvolvimento roda contra a API local (`npm run dev`).
+- `scripts/build-official.mjs` — gera o `index.html` da raiz (GitHub Pages)
+  só com página oficial + CSS + config; trava de build recusa texto de
+  demonstração/simulação na página servida.
+- `scripts/build-demo.mjs` — gera só a demo de desenvolvimento
+  (`frontend/demo.html`), fora da página pública.
+
+### Como ligar o backend depois
+
+1. Subir backend de produção (PostgreSQL com backup, sessões seguras, 2FA —
+   fases 2–3 do plano de produção) e PSP/KYC reais (fases 4–5).
+2. Em `frontend/config.js`: `apiBaseUrl` com a origem HTTPS da API,
+   `mode: "app"` e flags `cadastro`/`pagamentos`/`appInterno` em `true`.
+3. Incluir a origem da API no `connect-src` da CSP (`frontend/index.html`,
+   `frontend/app.html`, `scripts/build-official.mjs`).
+4. Servir o app interno (`frontend/app.html`) no lugar da página de
+   lançamento e rodar `npm run build:official`/`npm test` antes de publicar.
+5. Variáveis do backend: `APP_SECRET` forte obrigatório em produção e seed
+   demo desligado (ver `docs/SECURITY.md` e `.env.example`, se presente).
 
 ## Reforço de segurança (2026-12-18, auditoria completa)
 
@@ -76,12 +109,11 @@ Aceite explícito dos dois lados, em paridade demo × sistema real:
 
 ## Teste rápido no celular (sem instalar nada)
 
-Abra o link público https://elbert59.github.io/MeuFreelance/ ou o arquivo
-`index.html` **da raiz deste projeto** (cópias idênticas em `frontend/demo.html` e
-`meu-free-demo.html`): é uma demonstração em arquivo único que simula a API no
-navegador, sem servidor. Atenção: o `frontend/index.html` é outra coisa — é a
-entrada do frontend separado e só funciona servido junto de `styles.css`/`app.js`
-e com o backend rodando; abrir esse arquivo solto mostra a página quebrada.
+O link público https://elbert59.github.io/MeuFreelance/ é a **página oficial
+de lançamento** (arquivo único gerado por `npm run build:official`). Para
+testar o fluxo completo do app interno, abra `frontend/demo.html` (demo de
+desenvolvimento em arquivo único, mock no navegador) ou rode `npm run dev` e
+acesse o app interno servido junto do backend local.
 
 ## Novidades da demonstração (2026-12-16)
 
@@ -387,25 +419,31 @@ Contas de demonstração (senha `Demo@12345`):
 ## Testes automatizados
 
 ```bash
-npm test        # 47 testes: fluxo completo, pagamento simulado, aceite duplo, avaliações, notificações, carteira/saque, taxa de 10%, estornos, crédito, falta, 48h, disputa, busca/filtros, máscaras, segurança e contrato
-npm run build:demo  # regenera a demo em arquivo único a partir de frontend/ (fonte única)
+npm test        # 51 testes: fluxo completo, pagamento simulado, aceite duplo, avaliações, notificações, carteira/saque, taxa de 10%, estornos, crédito, falta, 48h, disputa, busca/filtros, máscaras, segurança e contrato
+npm run build:official  # regenera a página oficial (index.html da raiz)
+npm run build:demo      # regenera só a demo de desenvolvimento (frontend/demo.html)
 ```
 
 ## Estrutura (frontend e backend separados)
 
 ```
 meu-free/
-├── index.html           # demo em arquivo único (raiz) — GERADO, é o que o GitHub Pages serve
+├── index.html           # página oficial de lançamento (raiz) — GERADO, é o que o GitHub Pages serve
 ├── og-meu-free.png      # imagem de compartilhamento 1200×630 (og:image/Twitter Card)
 ├── favicon.svg/.png     # favicon "MF" da demo do Pages (cópias em frontend/ p/ o frontend separado)
 ├── scripts/
-│   └── build-demo.mjs   # gera a demo a partir da fonte única em frontend/
+│   ├── build-official.mjs # gera a página oficial a partir de frontend/
+│   └── build-demo.mjs   # gera só a demo de desenvolvimento
 ├── frontend/            # SPA (HTML/CSS/JS) + servidor estático de dev — FONTE ÚNICA da interface
-│   ├── index.html       # casca do frontend separado (precisa de styles.css/app.js + backend)
-│   ├── styles.css       # visual novo (também embutido na demo gerada)
-│   ├── app.js           # telas: login/cadastro, dashboards, vagas, QR, carteira, mensagens, avisos, avaliações, perfil
-│   ├── demo.html        # demo em arquivo único — GERADO por npm run build:demo, não editar
-│   ├── demo-mock.js     # mock da API da demo (espelha as rotas/regras do backend)
+│   ├── index.html       # casca da página oficial de lançamento
+│   ├── config.js        # configuração única: modo, apiBaseUrl, contatos, flags
+│   ├── launch.js        # página oficial (captação de interesse, sem backend)
+│   ├── api-client.js    # cliente de API isolado do app interno
+│   ├── app.html         # casca do app interno (atrás de flag, dev/backend)
+│   ├── styles.css       # visual compartilhado (também embutido nos builds)
+│   ├── app.js           # app interno: login/cadastro, dashboards, vagas, QR, carteira, mensagens, avisos, avaliações, perfil
+│   ├── demo.html        # demo de desenvolvimento — GERADO por npm run build:demo, não editar, fora da página pública
+│   ├── demo-mock.js     # mock da API da demo de desenvolvimento
 │   └── server.mjs
 ├── backend/             # API REST (Node.js, sem framework; única dep: qrcode)
 │   ├── src/

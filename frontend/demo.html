@@ -3,36 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meu Free — empresas e freelancers com check-in por QR</title>
-  <meta name="description" content="Meu Free: freelancer recebe 100% da diária; taxa de 10% só da empresa. Pagamento retido (escrow simulado) e check-in por código de uso único. Demonstração — não use dados reais." />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Meu Free — app interno (desenvolvimento)</title>
   <meta name="theme-color" content="#2456e6" />
   <meta name="referrer" content="no-referrer" />
-  <!-- CSP: só recursos próprios; API local em dev; foto/QR como data:/blob:.
-       A demo em arquivo único troca esta linha por uma ainda mais fechada
-       (scripts/estilos inline do próprio arquivo, connect-src 'none'). -->
+  <!-- App interno atrás de flag: NÃO é a página oficial (frontend/index.html).
+       Em desenvolvimento consome a API local; em produção, a origem da API
+       entra no connect-src e em frontend/config.js (apiBaseUrl). -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
-  <meta property="og:type" content="website" />
-  <meta property="og:locale" content="pt_BR" />
-  <meta property="og:site_name" content="Meu Free" />
-  <meta property="og:title" content="Meu Free — empresas e freelancers com check-in por QR" />
-  <meta property="og:description" content="Freelancer recebe 100% da diária; taxa só da empresa. Pagamento retido (escrow simulado) e check-in por código de uso único. Demonstração interativa." />
-  <meta property="og:url" content="https://elbert59.github.io/MeuFreelance/" />
-  <meta property="og:image" content="https://elbert59.github.io/MeuFreelance/og-meu-free.png" />
-  <meta property="og:image:type" content="image/png" />
-  <meta property="og:image:width" content="1200" />
-  <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Meu Free — freelancer recebe 100% da diária; taxa só da empresa. Demonstração." />
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Meu Free — empresas e freelancers com check-in por QR" />
-  <meta name="twitter:description" content="Freelancer recebe 100% da diária; taxa só da empresa. Pagamento retido (escrow simulado) e check-in por código de uso único. Demonstração interativa." />
-  <meta name="twitter:image" content="https://elbert59.github.io/MeuFreelance/og-meu-free.png" />
-  <meta name="twitter:image:alt" content="Meu Free — freelancer recebe 100% da diária; taxa só da empresa. Demonstração." />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="icon" type="image/png" sizes="180x180" href="favicon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="favicon.png" />
-  <!-- Fonte única da interface: esta casca + styles.css + app.js servem o
-       frontend separado; scripts/build-demo.mjs embute CSS/JS/mock e gera a
-       demo em arquivo único (index.html da raiz). Não edite as cópias geradas. -->
   <style>
 /* Meu Free — visual compartilhado (frontend separado + demo gerada).
    Grade consistente, pouco texto por tela e responsivo de 320px a monitor
@@ -147,8 +128,8 @@ button:disabled{opacity:.55;cursor:not-allowed;transform:none}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.spread{justify-content:space-between}
 .form-card{max-width:640px}
 .auth-card{scroll-margin-top:76px}
-.demo-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.demo-actions button{white-space:normal}
+.alt-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.alt-actions button{white-space:normal}
 #authBtn{width:100%}
 .form-card>button{width:100%}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#e9eef8;padding:5px;border-radius:14px}
@@ -243,7 +224,7 @@ code{overflow-wrap:anywhere;background:#eef1f8;padding:3px 7px;border-radius:7px
   .step strong{font-size:12px}
   .step span{display:none}
   .trust b{font-size:13px}
-  .demo-actions{grid-template-columns:1fr}
+  .alt-actions{grid-template-columns:1fr}
   #toast{bottom:96px}
   .navwho .who{display:none}
   .tabs{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
@@ -486,6 +467,18 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
 .contract-accept{margin-top:4px;cursor:pointer}
 .modal-actions button{min-height:44px}
 .modal-actions button:disabled{opacity:.55;cursor:not-allowed}
+
+/* Página oficial de lançamento */
+.btn-link{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:12px 18px;
+  border-radius:14px;background:var(--brand);color:#fff;font-weight:800;font-size:15.5px;
+  text-decoration:none;text-align:center;white-space:normal}
+.btn-link.secondary{background:#fff;color:var(--brand-dark);border:1px solid var(--border)}
+.btn-link:hover{filter:brightness(1.06)}
+.launch-note{margin-top:14px;max-width:34em}
+.launch-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap);margin-top:clamp(18px,3vw,32px)}
+.launch-grid .card p{color:var(--muted);margin:0}
+.footer a{color:var(--brand-dark);font-weight:650}
+@media (max-width:760px){.launch-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -494,9 +487,108 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
     <nav id="topNav"></nav>
   </header>
   <main id="app" class="container"></main>
-  <footer class="footer">Meu Free · demonstração · pagamentos simulados · não use dados reais</footer>
+  <footer class="footer">Meu Free · demonstração de desenvolvimento · pagamentos simulados · não use dados reais</footer>
   <div id="toast" role="status" aria-live="polite"></div>
+  <script>
+    // Override de desenvolvimento: liga o app interno contra a API local.
+    // A página oficial não define override e permanece em modo lançamento.
+    window.__MEU_FREE_CONFIG_OVERRIDE__ = {
+      mode: "app",
+      apiBaseUrl: "http://localhost:3333",
+      features: { cadastro: true, pagamentos: true, appInterno: true },
+    };
+  </script>
   <script>window.__MEU_FREE_DEMO__ = true;</script>
+  <script>
+// Configuração única do Meu Free.
+//
+// Página oficial atual: lançamento em Maringá/PR, ainda SEM backend em
+// produção. Por isso apiBaseUrl fica vazia e cadastro/pagamentos/app interno
+// ficam desligados: a página capta interesse pelos contatos oficiais e não
+// coleta documento, senha nem pagamento.
+//
+// Para ligar o backend depois (ver README, "Como ligar o backend"):
+//   1. apiBaseUrl: origem HTTPS da API (ex.: "https://api.meufree.com.br");
+//   2. mode: "app";
+//   3. features.cadastro/pagamentos/appInterno: true, só com backend, PSP e
+//      KYC reais no ar;
+//   4. incluir a origem da API no connect-src da CSP (frontend/index.html,
+//      frontend/app.html e scripts/build-official.mjs);
+//   5. servir frontend/app.html (app interno) em vez da página de lançamento.
+// Nunca coloque segredo aqui: este arquivo é público.
+(function () {
+  const base = {
+    mode: "lancamento", // "lancamento" | "app"
+    apiBaseUrl: "",
+    city: "Maringá",
+    state: "PR",
+    contacts: {
+      whatsappNumber: "5544988553012",
+      whatsappDisplay: "(44) 98855-3012",
+      email: "elbertfigueiredo59@gmail.com",
+    },
+    features: {
+      cadastro: false,
+      pagamentos: false,
+      appInterno: false,
+    },
+  };
+  // Override só para desenvolvimento local do app interno (frontend/app.html).
+  // A página oficial não define override nenhum.
+  const override = window.__MEU_FREE_CONFIG_OVERRIDE__ || {};
+  window.MEU_FREE_CONFIG = {
+    ...base,
+    ...override,
+    contacts: { ...base.contacts, ...(override.contacts || {}) },
+    features: { ...base.features, ...(override.features || {}) },
+  };
+})();
+</script>
+  <script>
+// Cliente de API isolado do restante da interface.
+//
+// O app interno (frontend/app.js) só fala com o backend por aqui. A página
+// oficial de lançamento nem carrega este arquivo: sem backend em produção,
+// nenhuma chamada de rede acontece a partir dela.
+//
+// Segurança: a base da API vem só da configuração (frontend/config.js),
+// nunca de armazenamento local ou da URL. Só são aceitas origem HTTPS ou
+// http://localhost para desenvolvimento — um valor adulterado não aponta
+// token/senha para servidor de terceiro.
+(function () {
+  function validBase(raw) {
+    const base = String(raw || "").trim().replace(/\/+$/, "");
+    if (!base) return "";
+    if (/^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(base)) return base;
+    if (/^https:\/\/[a-z0-9.-]+(?::\d{2,5})?$/i.test(base)) return base;
+    return "";
+  }
+  function createClient({ apiBaseUrl = "", getToken = () => null, allowRelative = false } = {}) {
+    const base = validBase(apiBaseUrl);
+    async function request(path, options = {}) {
+      if (!base && !allowRelative) {
+        throw new Error("Backend ainda não conectado. Fale com a gente pelos contatos oficiais.");
+      }
+      const token = getToken();
+      const res = await fetch(`${base}${path}`, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Erro ${res.status}.${base ? ` A API está rodando em ${base}?` : ""}`);
+      }
+      return data;
+    }
+    const post = (path, body) => request(path, { method: "POST", body: JSON.stringify(body || {}) });
+    return { request, post, base };
+  }
+  window.MeuFreeApi = { createClient, validBase };
+})();
+</script>
   <script>
 // DEMO EM ARQUIVO ÚNICO: simula a API no próprio navegador (localStorage),
 // para testar o layout sem servidor. O projeto real usa frontend/ + backend/ separados.
@@ -1547,16 +1639,15 @@ input[aria-invalid="true"]:focus{outline:3px solid rgba(200,30,30,.18)}
 })();
 </script>
   <script>
-// Meu Free — frontend (SPA sem framework para o MVP). FONTE ÚNICA da interface:
-// este arquivo roda no frontend separado (consome a API real em /backend) e,
-// embutido por scripts/build-demo.mjs, na demo em arquivo único (mock local).
-// Em produção: migrar para React/Next ou Vue/Nuxt mantendo o mesmo contrato de API,
-// token em cookie httpOnly+Secure+SameSite (em vez de localStorage) e CSP restritiva.
-const DEMO = window.__MEU_FREE_DEMO__ === true; // true só na demo em arquivo único
-// Base da API: só localhost é aceito do armazenamento local — um valor
-// adulterado nunca pode apontar o token/senha para um servidor de terceiro.
-const storedApi = localStorage.getItem("apiBase") || "";
-const API = /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(storedApi) ? storedApi : "http://localhost:3333";
+// Meu Free — app interno (SPA sem framework). NÃO é a página oficial:
+// a página pública de lançamento é frontend/launch.js. Este app fica atrás
+// das flags de frontend/config.js, pronto para ligar ao backend depois, e
+// roda em desenvolvimento (frontend/app.html, API local) e na demo de
+// desenvolvimento em arquivo único (scripts/build-demo.mjs, mock local).
+// Em produção: token em cookie httpOnly+Secure+SameSite (em vez de
+// localStorage) e CSP restritiva com a origem da API.
+const CONFIG = window.MEU_FREE_CONFIG || {};
+const DEMO = window.__MEU_FREE_DEMO__ === true; // true só na demo de desenvolvimento
 const app = document.getElementById("app");
 const topNav = document.getElementById("topNav");
 function readStored(key) { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; } }
@@ -1565,6 +1656,13 @@ function validSession(s) {
     && typeof s.user.name === "string" && ["empresa", "freelancer"].includes(s.user.role) ? s : null;
 }
 let session = validSession(readStored("session"));
+// Toda chamada ao backend passa pelo cliente isolado (frontend/api-client.js).
+// Na demo de desenvolvimento o mock intercepta fetch com caminho relativo.
+const apiClient = window.MeuFreeApi.createClient({
+  apiBaseUrl: DEMO ? "" : CONFIG.apiBaseUrl,
+  allowRelative: DEMO,
+  getToken: () => session?.token || null,
+});
 // Câmera do leitor de QR: stream global para poder desligar ao trocar de aba/sair.
 let camStream = null;
 let camScanSeq = 0;
@@ -1936,16 +2034,8 @@ function toast(text) {
   el.textContent = text; el.classList.add("show");
   setTimeout(() => el.classList.remove("show"), 3400);
 }
-async function api(path, options = {}) {
-  const res = await fetch(`${API}${path}`, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}) },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Erro ${res.status}. A API está rodando em ${API}?`);
-  return data;
-}
-const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
+const api = (path, options) => apiClient.request(path, options);
+const post = (path, body) => apiClient.post(path, body);
 
 function renderNav() {
   topNav.innerHTML = session
@@ -2014,7 +2104,7 @@ function viewAuth() {
       </div>
       <hr style="border:0;border-top:1px solid var(--border);margin:20px 0" />
       <p class="muted" style="font-size:13px;margin:0 0 10px">Contas de demonstração (senha <code>Demo@12345</code>):</p>
-      <div class="demo-actions">
+      <div class="alt-actions">
         <button class="secondary" data-demo="empresa@demo.com">Entrar como empresa</button>
         <button class="secondary" data-demo="freelancer@demo.com">Entrar como freelancer</button>
       </div>
@@ -3051,6 +3141,16 @@ document.addEventListener("click", (e) => {
   tab = b.dataset.emptyGoto; render(); window.scrollTo({ top: 0 });
 });
 function render() {
+  // App interno desligado por flag: sem backend em produção, nada de
+  // login/cadastro exposto. A página oficial é frontend/launch.js.
+  if (!DEMO && !CONFIG.features?.appInterno) {
+    topNav.innerHTML = `<span class="badge teal">Lançamento em ${esc(CONFIG.city || "Maringá")}/${esc(CONFIG.state || "PR")}</span>`;
+    app.innerHTML = `<div class="card empty"><h2>Em breve em ${esc(CONFIG.city || "Maringá")}/${esc(CONFIG.state || "PR")}</h2>
+      <p>Estamos preparando o lançamento. Fale com a gente pelo WhatsApp
+      <a href="https://wa.me/${esc(String(CONFIG.contacts?.whatsappNumber || "").replace(/\D/g, ""))}" target="_blank" rel="noopener">${esc(CONFIG.contacts?.whatsappDisplay || "")}</a>
+      ou pelo e-mail <a href="mailto:${esc(CONFIG.contacts?.email || "")}">${esc(CONFIG.contacts?.email || "")}</a>.</p></div>`;
+    return;
+  }
   stopCamera();
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
   document.body.classList.remove("paying");
